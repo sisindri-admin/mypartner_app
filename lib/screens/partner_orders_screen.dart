@@ -423,7 +423,62 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
       );
       return;
     }
-    await _advanceStatus(context, docId, 'Reached Store', 'Delivery Partner reached $storeName');
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        contentPadding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Are you sure you arrived at the pickup location ?',
+              style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, color: AppColors.primaryDark, height: 1.3),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '📍 Live GPS verified (${distMeters.round()}m from $storeName)',
+              style: const TextStyle(fontSize: 11.5, color: AppColors.primaryEmerald, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Expanded(
+                  child: TextButton(
+                    style: TextButton.styleFrom(
+                      backgroundColor: const Color(0xFFFFF1EB),
+                      foregroundColor: const Color(0xFFEA580C),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('No', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFFEA580C),
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: const Text('Yes', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed == true && context.mounted) {
+      await _advanceStatus(context, docId, 'Reached Store', 'Delivery Partner reached $storeName');
+    }
   }
 
   Future<void> _confirmPickupCompleted(
@@ -1128,7 +1183,16 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                   sLower == 'out_for_delivery' ||
                   sLower == 'customer_location_reached';
 
-              String btnLabel = 'REACHED PICKUP LOCATION';
+              final bool isMerchantReady = data['merchantReady'] == true ||
+                  data['isReadyForPickup'] == true ||
+                  sLower == 'ready' ||
+                  sLower == 'ready_for_pickup' ||
+                  sLower == 'packed' ||
+                  sLower == 'packing_ready';
+
+              String btnLabel = (!widget.showAvailablePool && myActiveOrders.length > 1)
+                  ? 'Reached 1st pickup location'
+                  : 'Reached pickup location';
               String nextStatus = 'REACHED_PICKUP';
 
               if (sLower == 'reached_store') {
@@ -1326,33 +1390,73 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      if (!widget.showAvailablePool && !isOutForDeliveryOrLater)
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          margin: const EdgeInsets.only(bottom: 10),
+                          decoration: BoxDecoration(
+                            color: isMerchantReady ? const Color(0xFFD1FAE5) : const Color(0xFFFEF3C7),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                isMerchantReady ? Icons.check_circle_rounded : Icons.hourglass_top_rounded,
+                                size: 16,
+                                color: isMerchantReady ? const Color(0xFF047857) : const Color(0xFFB45309),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                isMerchantReady ? 'Ready for pickup!' : 'Order preparing at store...',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w900,
+                                  fontSize: 13,
+                                  color: isMerchantReady ? const Color(0xFF047857) : const Color(0xFFB45309),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Row(
-                            children: [
-                              Text('#$orderId', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
-                              if (!widget.showAvailablePool && myActiveOrders.length > 1) ...[
-                                const SizedBox(width: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(color: AppColors.accentIndigo, borderRadius: BorderRadius.circular(6)),
-                                  child: Text(
-                                    allBatchPickedUp
-                                        ? 'STOP ${idx + 1} OF ${myActiveOrders.length} • ACTIVE'
-                                        : 'PICKUP 1 OF ${myActiveOrders.length} • ACTIVE',
-                                    style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: Colors.white),
+                          Expanded(
+                            child: Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                if (widget.showAvailablePool || isStoreReachedOrLater)
+                                  _buildHighlightedOrderId(orderId),
+                                if (!widget.showAvailablePool && myActiveOrders.length > 1)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: allBatchPickedUp ? AppColors.accentIndigo : const Color(0xFFFFEDD5),
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: allBatchPickedUp ? null : Border.all(color: const Color(0xFFEA580C)),
+                                    ),
+                                    child: Text(
+                                      allBatchPickedUp
+                                          ? 'STOP ${idx + 1} OF ${myActiveOrders.length} • ACTIVE'
+                                          : 'Pickup 1 of ${myActiveOrders.length}',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w900,
+                                        color: allBatchPickedUp ? Colors.white : const Color(0xFFEA580C),
+                                      ),
+                                    ),
+                                  )
+                                else if (isBatched)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(color: AppColors.accentIndigoLight, borderRadius: BorderRadius.circular(6)),
+                                    child: const Text('BATCHED', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: AppColors.accentIndigo)),
                                   ),
-                                ),
-                              ] else if (isBatched) ...[
-                                const SizedBox(width: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(color: AppColors.accentIndigoLight, borderRadius: BorderRadius.circular(6)),
-                                  child: const Text('BATCHED', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: AppColors.accentIndigo)),
-                                ),
                               ],
-                            ],
+                            ),
                           ),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -1602,7 +1706,7 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                         width: double.infinity,
                         child: ElevatedButton(
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: widget.showAvailablePool ? AppColors.accentIndigo : AppColors.primaryEmerald,
+                            backgroundColor: widget.showAvailablePool ? AppColors.accentIndigo : (nextStatus == 'REACHED_PICKUP' ? const Color(0xFFEA580C) : AppColors.primaryEmerald),
                             foregroundColor: Colors.white,
                             padding: const EdgeInsets.symmetric(vertical: 12),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -1637,6 +1741,45 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
     ),
   );
 },
+    );
+  }
+
+  Widget _buildHighlightedOrderId(String orderId) {
+    final clean = orderId.trim();
+    if (clean.length <= 4) {
+      return Text(
+        '#$clean',
+        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 19, color: Colors.black),
+      );
+    }
+    final prefix = clean.substring(0, clean.length - 4);
+    final last4 = clean.substring(clean.length - 4);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF1F5F9),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppColors.primaryDark.withAlpha(45)),
+      ),
+      child: RichText(
+        text: TextSpan(
+          children: [
+            TextSpan(
+              text: 'Order #$prefix',
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textMuted),
+            ),
+            TextSpan(
+              text: last4,
+              style: const TextStyle(
+                fontSize: 19,
+                fontWeight: FontWeight.w900,
+                color: Colors.black,
+                letterSpacing: 1.0,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
