@@ -29,10 +29,10 @@ class PartnerOrdersScreen extends StatefulWidget {
 
 class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
   late final Stream<QuerySnapshot> _ordersStream;
-  final Set<String> _expandedDropdownIds = {};
   final Set<String> _expandedMapIds = {};
   int _todayTrips = 0;
   double _todayPay = 0;
+  bool _isFetchingLocation = false;
 
   @override
   void initState() {
@@ -374,6 +374,7 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
 
 
   Future<double> _getLiveDistanceMeters(LatLng target, LatLng fallbackRider) async {
+    if (mounted) setState(() => _isFetchingLocation = true);
     LatLng current = fallbackRider;
     try {
       final perm = await Geolocator.checkPermission();
@@ -383,8 +384,84 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
         ).timeout(const Duration(seconds: 4));
         current = LatLng(pos.latitude, pos.longitude);
       }
-    } catch (_) {}
+    } catch (_) {} finally {
+      if (mounted) setState(() => _isFetchingLocation = false);
+    }
     return _haversineKm(current, target) * 1000.0;
+  }
+
+  Future<void> _showMilestoneSuccessScreen(BuildContext context, String message) async {
+    if (!context.mounted) return;
+    bool closed = false;
+    Future.delayed(const Duration(milliseconds: 1800), () {
+      if (!closed && context.mounted) {
+        closed = true;
+        Navigator.of(context, rootNavigator: true).maybePop();
+      }
+    });
+    await showGeneralDialog(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Success',
+      barrierColor: Colors.white,
+      pageBuilder: (ctx, _, _) => GestureDetector(
+        onTap: () {
+          if (!closed) {
+            closed = true;
+            Navigator.pop(ctx);
+          }
+        },
+        child: Scaffold(
+          backgroundColor: Colors.white,
+          body: Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 28),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: const BoxDecoration(
+                          color: AppColors.primaryEmerald,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.check_rounded, color: Colors.white, size: 30),
+                      ),
+                      const SizedBox(width: 14),
+                      Flexible(
+                        child: Text(
+                          message,
+                          style: const TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w900,
+                            color: AppColors.primaryDark,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'Safe Ride 🛵',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.primaryEmerald,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _handleReachedPickupLocation(
@@ -489,8 +566,9 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
     LatLng riderLatLng,
     int itemCount,
     bool isCod,
-    double grandTotal,
-  ) async {
+    double grandTotal, {
+    int pickupOrderNum = 1,
+  }) async {
     final distMeters = await _getLiveDistanceMeters(storeLatLng, riderLatLng);
     if (!context.mounted) return;
     if (distMeters > 100.0) {
@@ -567,6 +645,9 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
     );
     if (confirmed == true && context.mounted) {
       await _advanceStatus(context, docId, 'Out for Delivery', 'Order picked up from $storeName');
+      if (context.mounted) {
+        await _showMilestoneSuccessScreen(context, '$pickupOrderNum Order Pickup Completed');
+      }
     }
   }
 
@@ -659,8 +740,9 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
     String docId,
     String expectedOtp,
     bool isCod,
-    double grandTotal,
-  ) {
+    double grandTotal, {
+    int deliveryOrderNum = 1,
+  }) {
     final otpCtrl = TextEditingController();
     final cashCtrl = TextEditingController();
     final noteCtrl = TextEditingController();
@@ -822,6 +904,9 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                         }
                       : null,
                 );
+                if (context.mounted) {
+                  await _showMilestoneSuccessScreen(context, '$deliveryOrderNum Order Delivery Completed');
+                }
               },
               child: const Text('DELIVERY COMPLETED'),
             ),
@@ -1136,7 +1221,7 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                 child: ListView.builder(
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
-                  itemCount: list.length,
+                  itemCount: (!widget.showAvailablePool && list.isNotEmpty) ? 1 : list.length,
             itemBuilder: (context, idx) {
               final doc = list[idx];
               final data = doc.data() as Map<String, dynamic>;
@@ -1190,8 +1275,20 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                   sLower == 'packed' ||
                   sLower == 'packing_ready';
 
-              String btnLabel = (!widget.showAvailablePool && myActiveOrders.length > 1)
-                  ? 'Reached 1st pickup location'
+              final int pickedUpCount = myActiveOrders.where((d) {
+                final m = d.data() as Map<String, dynamic>;
+                return _isPickedUpStatus((m['orderStatus'] ?? m['status'] ?? '').toString());
+              }).length;
+              final int pickupOrderNum = pickedUpCount + 1;
+              final int batchTotal = myActiveOrders.length > 1
+                  ? myActiveOrders.length
+                  : (data['isBatchedOrder'] == true ? 2 : 1);
+              final int deliveryOrderNum = batchTotal > 1
+                  ? (myActiveOrders.length == 1 ? batchTotal : 1)
+                  : 1;
+
+              String btnLabel = (!widget.showAvailablePool && batchTotal > 1)
+                  ? (pickupOrderNum == 1 ? 'Reached 1st pickup location' : 'Reached 2nd pickup location')
                   : 'Reached pickup location';
               String nextStatus = 'REACHED_PICKUP';
 
@@ -1204,193 +1301,6 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
               } else if (sLower == 'customer_location_reached') {
                 btnLabel = 'VERIFY OTP & COMPLETE';
                 nextStatus = 'OTP';
-              }
-
-              if (!widget.showAvailablePool && idx > 0) {
-                final custName = (data['customerName'] ?? data['userName'] ?? 'Customer').toString();
-                if (!allBatchPickedUp) {
-                  final bool isExpanded = _expandedDropdownIds.contains(doc.id);
-                  final bool isThisPickedUp = _isPickedUpStatus(rawStatus);
-                  return Card(
-                    margin: const EdgeInsets.only(bottom: 14),
-                    color: const Color(0xFFF8FAFC),
-                    elevation: 0.8,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      side: BorderSide(
-                        color: isThisPickedUp ? AppColors.primaryEmerald.withAlpha(120) : AppColors.accentIndigo.withAlpha(120),
-                        width: 1.2,
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        InkWell(
-                          borderRadius: BorderRadius.circular(14),
-                          onTap: () {
-                            setState(() {
-                              if (isExpanded) {
-                                _expandedDropdownIds.remove(doc.id);
-                              } else {
-                                _expandedDropdownIds.add(doc.id);
-                              }
-                            });
-                          },
-                          child: Padding(
-                            padding: const EdgeInsets.all(14),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Wrap(
-                                        crossAxisAlignment: WrapCrossAlignment.center,
-                                        spacing: 8,
-                                        runSpacing: 6,
-                                        children: [
-                                          if (isStoreReachedOrLater)
-                                            _buildHighlightedOrderId(orderId),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                                            decoration: BoxDecoration(
-                                              color: isThisPickedUp ? AppColors.primaryEmerald : AppColors.accentIndigo,
-                                              borderRadius: BorderRadius.circular(6),
-                                            ),
-                                            child: Text(
-                                              isThisPickedUp
-                                                  ? '✅ PICKED UP • ${idx + 1} OF ${myActiveOrders.length}'
-                                                  : 'Pickup ${idx + 1} of ${myActiveOrders.length} • TAP DETAILS',
-                                              style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: Colors.white),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 6),
-                                      Text('🏪 $storeName', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
-                                      Text('👤 $custName', style: const TextStyle(fontSize: 11.5, color: AppColors.textMuted)),
-                                    ],
-                                  ),
-                                ),
-                                Icon(
-                                  isExpanded ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
-                                  color: AppColors.accentIndigo,
-                                  size: 26,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        if (isExpanded)
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Divider(height: 12),
-                                Text('Status: ${rawStatus.toUpperCase()}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: AppColors.primaryEmerald)),
-                                const SizedBox(height: 6),
-                                if (!isStoreReachedOrLater)
-                                  Container(
-                                    width: double.infinity,
-                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFEEF2FF),
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: const Text(
-                                      '🔒 Order ID & item details will unlock after you reach pickup location.',
-                                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.accentIndigo),
-                                    ),
-                                  )
-                                else if (items.isNotEmpty) ...[
-                                  Text('📦 Items (${items.length}):', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                                  const SizedBox(height: 3),
-                                  ...items.map((item) {
-                                    final m = (item is Map) ? item : <String, dynamic>{};
-                                    final name = (m['name'] ?? m['title'] ?? 'Item').toString();
-                                    final qty = ParseUtils.toInt(m['qty'] ?? m['quantity'], 1);
-                                    return Text('• $qty x $name', style: const TextStyle(fontSize: 11.5, color: AppColors.textMuted));
-                                  }),
-                                ],
-                                const SizedBox(height: 8),
-                                Row(
-                                  children: [
-                                    TextButton.icon(
-                                      onPressed: () => _callMerchant(context, data),
-                                      icon: const Icon(Icons.store_rounded, size: 16, color: AppColors.accentIndigo),
-                                      label: const Text('Call Store', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: AppColors.accentIndigo)),
-                                    ),
-                                    if (!isThisPickedUp)
-                                      TextButton.icon(
-                                        onPressed: () => _openSmartOrderMap(data, false, storeLatLng, customerLatLng),
-                                        icon: const Icon(Icons.directions_rounded, size: 16, color: AppColors.accentBlue),
-                                        label: const Text('Store Map', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: AppColors.accentBlue)),
-                                      ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                      ],
-                    ),
-                  );
-                }
-
-                return Card(
-                  margin: const EdgeInsets.only(bottom: 14),
-                  color: const Color(0xFFF8FAFC),
-                  elevation: 0.5,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    side: const BorderSide(color: AppColors.borderSubtle, width: 1.2),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Row(
-                              children: [
-                                Text('#$orderId', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5)),
-                                const SizedBox(width: 8),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                  decoration: BoxDecoration(color: AppColors.accentIndigo, borderRadius: BorderRadius.circular(6)),
-                                  child: Text(
-                                    'STOP ${idx + 1} OF ${myActiveOrders.length} • QUEUED',
-                                    style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: Colors.white),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const Icon(Icons.lock_outline_rounded, size: 18, color: AppColors.textMuted),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Text('👤 Customer: $custName', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                        const SizedBox(height: 3),
-                        Text('🏪 Store: $storeName', style: const TextStyle(fontSize: 12, color: AppColors.textMuted)),
-                        const SizedBox(height: 8),
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFEEF2FF),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: const Text(
-                            '🔒 Location & delivery controls will unlock automatically after Stop 1 is delivered.',
-                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.accentIndigo),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
               }
 
               return Card(
@@ -1446,9 +1356,9 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                               children: [
                                 if (widget.showAvailablePool || isStoreReachedOrLater)
                                   _buildHighlightedOrderId(orderId),
-                                if (!widget.showAvailablePool && myActiveOrders.length > 1)
+                                if (!widget.showAvailablePool && batchTotal > 1)
                                   Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                                     decoration: BoxDecoration(
                                       color: allBatchPickedUp ? AppColors.accentIndigo : const Color(0xFFFFEDD5),
                                       borderRadius: BorderRadius.circular(6),
@@ -1456,10 +1366,10 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                                     ),
                                     child: Text(
                                       allBatchPickedUp
-                                          ? 'STOP ${idx + 1} OF ${myActiveOrders.length} • ACTIVE'
-                                          : 'Pickup 1 of ${myActiveOrders.length}',
+                                          ? 'Stop $deliveryOrderNum of $batchTotal'
+                                          : 'Pickup $pickupOrderNum of $batchTotal',
                                       style: TextStyle(
-                                        fontSize: 10.5,
+                                        fontSize: 11.5,
                                         fontWeight: FontWeight.w900,
                                         color: allBatchPickedUp ? Colors.white : const Color(0xFFEA580C),
                                       ),
@@ -1733,11 +1643,11 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                             } else if (nextStatus == 'REACHED_PICKUP') {
                               _handleReachedPickupLocation(context, doc.id, storeName, storeLatLng, riderLatLng);
                             } else if (nextStatus == 'PICKUP_COMPLETED') {
-                              _confirmPickupCompleted(context, doc.id, storeName, storeLatLng, riderLatLng, items.length, isCod, grandTotal);
+                              _confirmPickupCompleted(context, doc.id, storeName, storeLatLng, riderLatLng, items.length, isCod, grandTotal, pickupOrderNum: pickupOrderNum);
                             } else if (nextStatus == 'REACHED_CUSTOMER') {
                               _handleReachedCustomerLocation(context, doc.id, customerLatLng, riderLatLng);
                             } else if (nextStatus == 'OTP') {
-                              _showOtpVerifyDialog(context, doc.id, otp, isCod, grandTotal);
+                              _showOtpVerifyDialog(context, doc.id, otp, isCod, grandTotal, deliveryOrderNum: deliveryOrderNum);
                             }
                           },
                           child: Text(
@@ -1753,6 +1663,40 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
             },
           ),
         ),
+        if (_isFetchingLocation)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              border: Border(top: BorderSide(color: AppColors.borderSubtle)),
+            ),
+            child: const Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.my_location_rounded, size: 16, color: AppColors.primaryEmerald),
+                    SizedBox(width: 8),
+                    Text(
+                      'Fetching your current location...',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: AppColors.primaryDark),
+                    ),
+                  ],
+                ),
+                SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.all(Radius.circular(4)),
+                  child: LinearProgressIndicator(
+                    minHeight: 4,
+                    backgroundColor: AppColors.primaryLight,
+                    color: AppColors.primaryEmerald,
+                  ),
+                ),
+              ],
+            ),
+          ),
       ],
     ),
   );
