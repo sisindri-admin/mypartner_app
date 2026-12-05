@@ -1244,12 +1244,15 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      Row(
+                                      Wrap(
+                                        crossAxisAlignment: WrapCrossAlignment.center,
+                                        spacing: 8,
+                                        runSpacing: 6,
                                         children: [
-                                          Text('#$orderId', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
-                                          const SizedBox(width: 8),
+                                          if (isStoreReachedOrLater)
+                                            _buildHighlightedOrderId(orderId),
                                           Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                                             decoration: BoxDecoration(
                                               color: isThisPickedUp ? AppColors.primaryEmerald : AppColors.accentIndigo,
                                               borderRadius: BorderRadius.circular(6),
@@ -1257,13 +1260,13 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                                             child: Text(
                                               isThisPickedUp
                                                   ? '✅ PICKED UP • ${idx + 1} OF ${myActiveOrders.length}'
-                                                  : 'PICKUP ${idx + 1} OF ${myActiveOrders.length} • TAP DETAILS',
+                                                  : 'Pickup ${idx + 1} of ${myActiveOrders.length} • TAP DETAILS',
                                               style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: Colors.white),
                                             ),
                                           ),
                                         ],
                                       ),
-                                      const SizedBox(height: 5),
+                                      const SizedBox(height: 6),
                                       Text('🏪 $storeName', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5)),
                                       Text('👤 $custName', style: const TextStyle(fontSize: 11.5, color: AppColors.textMuted)),
                                     ],
@@ -1286,8 +1289,21 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                               children: [
                                 const Divider(height: 12),
                                 Text('Status: ${rawStatus.toUpperCase()}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: AppColors.primaryEmerald)),
-                                const SizedBox(height: 4),
-                                if (items.isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                if (!isStoreReachedOrLater)
+                                  Container(
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFEEF2FF),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: const Text(
+                                      '🔒 Order ID & item details will unlock after you reach pickup location.',
+                                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.accentIndigo),
+                                    ),
+                                  )
+                                else if (items.isNotEmpty) ...[
                                   Text('📦 Items (${items.length}):', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
                                   const SizedBox(height: 3),
                                   ...items.map((item) {

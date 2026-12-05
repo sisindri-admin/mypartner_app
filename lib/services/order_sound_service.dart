@@ -15,6 +15,7 @@ class OrderSoundService {
   static StreamSubscription<void>? _completeSub;
   static Timer? _vibrationTimer;
   static Timer? _systemSoundTimer;
+  static Timer? _watchdogTimer;
   static bool _isPlaying = false;
   static bool _isStarting = false;
   static bool _isMuted = false;
@@ -32,7 +33,7 @@ class OrderSoundService {
           stayAwake: false,
           contentType: AndroidContentType.music,
           usageType: AndroidUsageType.alarm,
-          audioFocus: AndroidAudioFocus.gainTransient,
+          audioFocus: AndroidAudioFocus.gainTransientMayDuck,
         ),
         iOS: AudioContextIOS(
           category: AVAudioSessionCategory.playback,
@@ -135,6 +136,21 @@ class OrderSoundService {
       HapticFeedback.heavyImpact();
     });
 
+    // 3b. Watchdog: keep ringtone looping even if Android pauses MediaPlayer
+    _watchdogTimer?.cancel();
+    _watchdogTimer = Timer.periodic(const Duration(seconds: 3), (_) async {
+      if (!_isPlaying || _isMuted || _isStarting) return;
+      try {
+        if (_player == null || _player!.state != PlayerState.playing) {
+          await _player?.play(AssetSource('sounds/order_ringtone.mp3'));
+        }
+      } catch (_) {
+        if (_cachedAudioBytes != null && _player != null) {
+          try { await _player!.play(BytesSource(_cachedAudioBytes!)); } catch (_) {}
+        }
+      }
+    });
+
       // 4. Guaranteed Native System Sound Fallback if AudioPlayer failed
       if (!audioStarted) {
         _systemSoundTimer?.cancel();
@@ -154,11 +170,14 @@ class OrderSoundService {
     _vibrationTimer = null;
     _systemSoundTimer?.cancel();
     _systemSoundTimer = null;
+    _watchdogTimer?.cancel();
+    _watchdogTimer = null;
     try {
       await _completeSub?.cancel();
       _completeSub = null;
       await _player?.stop();
-      await _player?.release();
+      await _player?.dispose();
+      _player = null;
     } catch (e) {
       debugPrint('Order audio stop error: $e');
     }

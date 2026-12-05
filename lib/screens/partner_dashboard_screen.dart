@@ -582,7 +582,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                                         style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: AppColors.primaryDark),
                                       ),
                                       Text(
-                                        'Order #${alertOrders[i]['displayOrderId']}',
+                                        'Pickup Stop #${i + 1}',
                                         style: const TextStyle(fontSize: 11.5, color: AppColors.textMuted, fontWeight: FontWeight.w600),
                                       ),
                                     ],
