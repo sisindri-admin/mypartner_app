@@ -6,6 +6,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import '../constants/app_colors.dart';
 import '../utils/parse_utils.dart';
 
@@ -598,19 +599,43 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
       );
       return;
     }
-    final bool? confirmed = await showDialog<bool>(
+    await _advanceStatus(context, docId, 'Out for Delivery', 'Order picked up from $storeName');
+    if (context.mounted) {
+      await _showMilestoneSuccessScreen(context, '$pickupOrderNum Order Pickup Completed');
+    }
+  }
+
+  Future<void> _showCustomerArrivalInfoDialog(
+    BuildContext context, {
+    required String orderId,
+    required bool isCod,
+    required double grandTotal,
+    required String instructions,
+    required int deliveryOrderNum,
+    required int batchTotal,
+  }) async {
+    if (!context.mounted) return;
+    await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        title: const Text('Confirm Pickup Completed?', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: Row(
+          children: [
+            const Icon(Icons.location_on_rounded, color: AppColors.primaryEmerald, size: 26),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                batchTotal > 1 ? 'Stop $deliveryOrderNum of $batchTotal • Arrived' : 'Reached Customer Location',
+                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+              ),
+            ),
+          ],
+        ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'Have you collected all $itemCount item(s) from $storeName?',
-              style: const TextStyle(fontSize: 13.5, color: AppColors.textDark),
-            ),
+            _buildHighlightedOrderId(orderId),
             const SizedBox(height: 12),
             Container(
               width: double.infinity,
@@ -618,49 +643,87 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
               decoration: BoxDecoration(
                 color: isCod ? AppColors.accentOrangeLight : AppColors.primaryLight,
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: (isCod ? AppColors.accentRed : AppColors.primaryEmerald).withAlpha(120)),
+                border: Border.all(color: isCod ? AppColors.accentOrange : AppColors.primaryEmerald),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    isCod ? Icons.payments_rounded : Icons.verified_rounded,
+                    color: isCod ? AppColors.accentRed : AppColors.primaryEmerald,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      isCod
+                          ? 'COD Amount to Collect: ₹${grandTotal.toStringAsFixed(0)}'
+                          : 'Paid Online • Collect ₹0',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 13.5,
+                        color: isCod ? AppColors.accentRed : AppColors.primaryEmerald,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            const Text('📝 Customer Instructions:', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: AppColors.primaryDark)),
+            const SizedBox(height: 4),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppColors.bgLight,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AppColors.borderSubtle),
               ),
               child: Text(
-                isCod
-                    ? '💵 COD ORDER: Collect ₹${grandTotal.toStringAsFixed(0)} cash from customer at delivery!'
-                    : '✅ PAID ONLINE: Do not collect cash (₹0) from customer.',
-                style: TextStyle(
-                  fontWeight: FontWeight.w900,
-                  fontSize: 12.5,
-                  color: isCod ? AppColors.accentRed : AppColors.primaryEmerald,
-                ),
+                instructions.trim().isNotEmpty ? instructions.trim() : 'No special delivery instructions.',
+                style: const TextStyle(fontSize: 12.5, color: AppColors.textDark, fontWeight: FontWeight.w600),
               ),
             ),
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('CANCEL')),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: AppColors.primaryEmerald, foregroundColor: Colors.white),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('CONFIRM PICKUP'),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('OK', style: TextStyle(fontWeight: FontWeight.w900)),
           ),
         ],
       ),
     );
-    if (confirmed == true && context.mounted) {
-      await _advanceStatus(context, docId, 'Out for Delivery', 'Order picked up from $storeName');
-      if (context.mounted) {
-        await _showMilestoneSuccessScreen(context, '$pickupOrderNum Order Pickup Completed');
-      }
-    }
   }
 
   Future<void> _handleReachedCustomerLocation(
     BuildContext context,
     String docId,
+    String orderId,
     LatLng customerLatLng,
-    LatLng riderLatLng,
-  ) async {
+    LatLng riderLatLng, {
+    required bool isCod,
+    required double grandTotal,
+    required String instructions,
+    required int deliveryOrderNum,
+    required int batchTotal,
+  }) async {
     final distMeters = await _getLiveDistanceMeters(customerLatLng, riderLatLng);
     if (!context.mounted) return;
     if (distMeters <= 100.0) {
       await _advanceStatus(context, docId, 'Customer Location Reached', 'Partner arrived at customer doorstep');
+      if (context.mounted) {
+        await _showCustomerArrivalInfoDialog(
+          context,
+          orderId: orderId,
+          isCod: isCod,
+          grandTotal: grandTotal,
+          instructions: instructions,
+          deliveryOrderNum: deliveryOrderNum,
+          batchTotal: batchTotal,
+        );
+      }
       return;
     }
 
@@ -701,6 +764,17 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
           'arrivalDistanceMeters': distMeters.round(),
         },
       );
+      if (context.mounted) {
+        await _showCustomerArrivalInfoDialog(
+          context,
+          orderId: orderId,
+          isCod: isCod,
+          grandTotal: grandTotal,
+          instructions: instructions,
+          deliveryOrderNum: deliveryOrderNum,
+          batchTotal: batchTotal,
+        );
+      }
     }
   }
 
@@ -735,185 +809,159 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
     );
   }
 
-  void _showOtpVerifyDialog(
-    BuildContext context,
-    String docId,
-    String expectedOtp,
-    bool isCod,
-    double grandTotal, {
-    int deliveryOrderNum = 1,
-  }) {
-    final otpCtrl = TextEditingController();
-    final cashCtrl = TextEditingController();
-    final noteCtrl = TextEditingController();
-    bool cashConfirmed = false;
-
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Verify Customer Delivery OTP'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(10),
-                  margin: const EdgeInsets.only(bottom: 10),
-                  decoration: BoxDecoration(
-                    color: isCod ? AppColors.accentOrangeLight : AppColors.primaryLight,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: isCod ? AppColors.accentOrange : AppColors.primaryEmerald),
-                  ),
-                  child: Text(
-                    isCod
-                        ? '💵 COLLECT ₹${grandTotal.toStringAsFixed(0)} CASH FROM CUSTOMER'
-                        : '✅ ALREADY PAID ONLINE — Collect ₹0',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w900,
-                      fontSize: 12.5,
-                      color: isCod ? AppColors.accentRed : AppColors.primaryEmerald,
+  Future<void> _showEarnedAmountScreen(
+    BuildContext context, {
+    required double earnedAmount,
+    required bool isMultiAllDone,
+  }) async {
+    if (!context.mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (eCtx) => Scaffold(
+          backgroundColor: Colors.white,
+          body: SafeArea(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(28),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      width: 84,
+                      height: 84,
+                      decoration: const BoxDecoration(
+                        color: AppColors.primaryLight,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(Icons.check_circle_rounded, color: AppColors.primaryEmerald, size: 54),
                     ),
-                  ),
-                ),
-                const Text(
-                  'Ask the customer for the 4-digit Delivery OTP shown in their Flash2Mart Customer App.',
-                  style: TextStyle(fontSize: 12.5, color: AppColors.textMuted),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: otpCtrl,
-                  keyboardType: TextInputType.number,
-                  maxLength: 4,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 8),
-                  decoration: const InputDecoration(hintText: '••••', border: OutlineInputBorder()),
-                ),
-                if (isCod) ...[
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: cashCtrl,
-                    keyboardType: TextInputType.number,
-                    decoration: InputDecoration(
-                      labelText: 'Enter Collected Cash (₹${grandTotal.toStringAsFixed(0)})',
-                      hintText: grandTotal.toStringAsFixed(0),
-                      prefixText: '₹ ',
-                      border: const OutlineInputBorder(),
+                    const SizedBox(height: 18),
+                    Text(
+                      isMultiAllDone ? 'All Batch Orders Delivered!' : 'Order Delivered!',
+                      style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w900, color: AppColors.primaryDark),
                     ),
-                  ),
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    activeColor: AppColors.primaryEmerald,
-                    value: cashConfirmed,
-                    onChanged: (v) => setDialogState(() => cashConfirmed = v ?? false),
-                    title: Text(
-                      'Confirm Cash ₹${grandTotal.toStringAsFixed(0)} Collected',
-                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                    const SizedBox(height: 8),
+                    Text(
+                      isMultiAllDone ? 'Total Earned for Both Orders' : 'Order Earnings Credited',
+                      style: const TextStyle(fontSize: 13.5, color: AppColors.textMuted, fontWeight: FontWeight.w600),
                     ),
-                  ),
-                ],
-                const SizedBox(height: 8),
-                TextField(
-                  controller: noteCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Doorstep Note (Optional)',
-                    hintText: 'e.g. Handed to customer / Left at gate',
-                    border: OutlineInputBorder(),
-                  ),
+                    const SizedBox(height: 22),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 16),
+                      decoration: BoxDecoration(
+                        color: AppColors.primaryLight,
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: AppColors.primaryEmerald.withAlpha(110), width: 1.5),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.payments_rounded, color: AppColors.primaryEmerald, size: 32),
+                          const SizedBox(width: 10),
+                          Text(
+                            '₹${earnedAmount.toStringAsFixed(0)}',
+                            style: const TextStyle(
+                              fontSize: 34,
+                              fontWeight: FontWeight.w900,
+                              color: AppColors.primaryEmerald,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 36),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 52,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primaryEmerald,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        ),
+                        onPressed: () => Navigator.pop(eCtx),
+                        child: const Text(
+                          'NEXT ORDER',
+                          style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900, letterSpacing: 0.6),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('CANCEL')),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: AppColors.primaryEmerald, foregroundColor: Colors.white),
-              onPressed: () async {
-                final entered = otpCtrl.text.trim();
-                if (expectedOtp.isNotEmpty && entered != expectedOtp) {
-                  ScaffoldMessenger.of(ctx).showSnackBar(
-                    const SnackBar(content: Text('❌ Incorrect OTP! Please check with customer.'), backgroundColor: AppColors.accentRed),
-                  );
-                  return;
-                }
-
-                double collectedAmt = 0;
-                if (isCod) {
-                  collectedAmt = ParseUtils.toDouble(cashCtrl.text.trim());
-                  if (collectedAmt < grandTotal.roundToDouble()) {
-                    ScaffoldMessenger.of(ctx).showSnackBar(
-                      SnackBar(
-                        content: Text('❌ Please enter full collected cash amount ₹${grandTotal.toStringAsFixed(0)}'),
-                        backgroundColor: AppColors.accentRed,
-                      ),
-                    );
-                    return;
-                  }
-                  if (!cashConfirmed) {
-                    ScaffoldMessenger.of(ctx).showSnackBar(
-                      const SnackBar(
-                        content: Text('❌ Please check "Confirm Cash Collected" first.'),
-                        backgroundColor: AppColors.accentRed,
-                      ),
-                    );
-                    return;
-                  }
-                }
-
-                final bool? finalOk = await showDialog<bool>(
-                  context: ctx,
-                  builder: (confirmCtx) => AlertDialog(
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                    title: const Text('Confirm Delivery Completed?', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                    content: Text(
-                      isCod
-                          ? 'Order #$docId\n\n💵 Cash Collected: ₹${collectedAmt.toStringAsFixed(0)}\n\nTap OK to complete delivery.'
-                          : 'Order #$docId\n\nTap OK to complete delivery.',
-                      style: const TextStyle(fontSize: 13.5),
-                    ),
-                    actions: [
-                      TextButton(onPressed: () => Navigator.pop(confirmCtx, false), child: const Text('CANCEL')),
-                      ElevatedButton(
-                        style: ElevatedButton.styleFrom(backgroundColor: AppColors.primaryEmerald, foregroundColor: Colors.white),
-                        onPressed: () => Navigator.pop(confirmCtx, true),
-                        child: const Text('OK'),
-                      ),
-                    ],
-                  ),
-                );
-
-                if (finalOk != true) return;
-                if (ctx.mounted) Navigator.pop(ctx);
-                if (!context.mounted) return;
-                final note = noteCtrl.text.trim();
-                final titleMsg = note.isNotEmpty
-                    ? 'Delivered ($note)'
-                    : 'Order Delivered & Verified with OTP';
-                await _advanceStatus(
-                  context,
-                  docId,
-                  'Delivered',
-                  titleMsg,
-                  extraFields: isCod
-                      ? {
-                          'collectedCashAmount': collectedAmt,
-                          'cashCollectedConfirmed': true,
-                        }
-                      : null,
-                );
-                if (context.mounted) {
-                  await _showMilestoneSuccessScreen(context, '$deliveryOrderNum Order Delivery Completed');
-                }
-              },
-              child: const Text('DELIVERY COMPLETED'),
-            ),
-          ],
         ),
       ),
     );
+  }
+
+  Future<void> _openDeliveryCompletionScreen(
+    BuildContext context, {
+    required String docId,
+    required String orderId,
+    required String expectedOtp,
+    required bool isCod,
+    required double grandTotal,
+    required double currentOrderPayout,
+    required int deliveryOrderNum,
+    required int batchTotal,
+    required String batchWithOrderId,
+  }) async {
+    final bool? completed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => _DeliveryCompletionScreen(
+          docId: docId,
+          orderId: orderId,
+          expectedOtp: expectedOtp,
+          isCod: isCod,
+          grandTotal: grandTotal,
+          partnerData: widget.partnerData,
+          deliveryOrderNum: deliveryOrderNum,
+          batchTotal: batchTotal,
+          onSubmitDelivery: (collectedAmt, note) async {
+            final titleMsg = note.isNotEmpty
+                ? 'Delivered ($note)'
+                : 'Order Delivered & Verified with OTP';
+            await _advanceStatus(
+              context,
+              docId,
+              'Delivered',
+              titleMsg,
+              extraFields: isCod
+                  ? {
+                      'collectedCashAmount': collectedAmt,
+                      'cashCollectedConfirmed': true,
+                    }
+                  : null,
+            );
+          },
+        ),
+      ),
+    );
+
+    if (completed == true && context.mounted) {
+      double earnedTotal = currentOrderPayout;
+      final bool isMultiAllDone = batchTotal > 1 && deliveryOrderNum >= batchTotal;
+      if (isMultiAllDone && batchWithOrderId.isNotEmpty) {
+        try {
+          final partnerOrderDoc = await FirebaseFirestore.instance.collection('orders').doc(batchWithOrderId).get();
+          if (partnerOrderDoc.exists) {
+            final pd = partnerOrderDoc.data() ?? {};
+            earnedTotal += ParseUtils.toDouble(pd['riderPayout'] ?? pd['deliveryFee'], 35.0);
+          }
+        } catch (_) {}
+      }
+      if (context.mounted) {
+        await _showEarnedAmountScreen(
+          context,
+          earnedAmount: earnedTotal,
+          isMultiAllDone: isMultiAllDone,
+        );
+        await _loadTodayStats();
+      }
+    }
   }
 
   @override
@@ -1299,7 +1347,9 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                 btnLabel = 'REACHED CUSTOMER LOCATION';
                 nextStatus = 'REACHED_CUSTOMER';
               } else if (sLower == 'customer_location_reached') {
-                btnLabel = 'VERIFY OTP & COMPLETE';
+                btnLabel = batchTotal > 1
+                    ? '$deliveryOrderNum DELIVERY COMPLETED'
+                    : 'DELIVERY COMPLETED';
                 nextStatus = 'OTP';
               }
 
@@ -1397,33 +1447,33 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                       if (!widget.showAvailablePool && isOutForDeliveryOrLater)
                         Container(
                           width: double.infinity,
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
                           margin: const EdgeInsets.only(bottom: 10),
                           decoration: BoxDecoration(
-                            color: isCod ? AppColors.accentOrangeLight : AppColors.primaryLight,
+                            color: isCod ? const Color(0xFFFEF2F2) : AppColors.primaryLight,
                             borderRadius: BorderRadius.circular(10),
                             border: Border.all(
-                              color: (isCod ? AppColors.accentOrange : AppColors.primaryEmerald).withAlpha(110),
+                              color: isCod ? AppColors.accentRed : AppColors.primaryEmerald,
+                              width: 1.3,
                             ),
                           ),
                           child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
                             children: [
                               Icon(
-                                isCod ? Icons.currency_rupee_rounded : Icons.verified_rounded,
-                                size: 16,
+                                isCod ? Icons.payments_rounded : Icons.verified_rounded,
+                                size: 20,
                                 color: isCod ? AppColors.accentRed : AppColors.primaryEmerald,
                               ),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  isCod
-                                      ? 'COLLECT ₹${grandTotal.toStringAsFixed(0)} CASH (COD)'
-                                      : 'PAID ONLINE ($paymentMethod) • Collect ₹0',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w900,
-                                    fontSize: 11.5,
-                                    color: isCod ? AppColors.accentRed : AppColors.primaryEmerald,
-                                  ),
+                              const SizedBox(width: 8),
+                              Text(
+                                isCod
+                                    ? 'COD COLLECT: ₹${grandTotal.toStringAsFixed(0)}'
+                                    : 'PAID ONLINE ($paymentMethod) • ₹0',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w900,
+                                  fontSize: 14,
+                                  color: isCod ? AppColors.accentRed : AppColors.primaryEmerald,
                                 ),
                               ),
                             ],
@@ -1541,9 +1591,82 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                         ],
                       ],
 
-                      Text('🏪 Pickup: $storeName', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text('🏪 Pickup: $storeName', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                          ),
+                          if (!widget.showAvailablePool)
+                            TextButton.icon(
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                minimumSize: Size.zero,
+                                backgroundColor: AppColors.accentIndigoLight,
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                              ),
+                              onPressed: () => _callMerchant(context, data),
+                              icon: const Icon(Icons.call_rounded, size: 15, color: AppColors.accentIndigo),
+                              label: const Text('Call Store', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: AppColors.accentIndigo)),
+                            ),
+                        ],
+                      ),
                       const SizedBox(height: 4),
                       Text('📍 Drop: $address', style: const TextStyle(fontSize: 12, color: AppColors.textMuted)),
+                      if (!widget.showAvailablePool && isStoreReachedOrLater) ...[
+                        const SizedBox(height: 10),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: AppColors.borderSubtle),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const CircleAvatar(
+                                radius: 20,
+                                backgroundColor: AppColors.primaryLight,
+                                child: Icon(Icons.person_rounded, color: AppColors.primaryEmerald, size: 22),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'Customer Details',
+                                      style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.textMuted),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      (data['customerName'] ?? data['userName'] ?? 'Customer').toString(),
+                                      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w900, color: AppColors.primaryDark),
+                                    ),
+                                    if (phone.isNotEmpty) ...[
+                                      const SizedBox(height: 6),
+                                      ElevatedButton.icon(
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: AppColors.primaryEmerald,
+                                          foregroundColor: Colors.white,
+                                          elevation: 0,
+                                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                          minimumSize: Size.zero,
+                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                        ),
+                                        onPressed: () => _callPhone(phone),
+                                        icon: const Icon(Icons.call_rounded, size: 15),
+                                        label: const Text('Call', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
 
                       if (items.isNotEmpty && !widget.showAvailablePool && isStoreReachedOrLater) ...[
                         const SizedBox(height: 8),
@@ -1645,9 +1768,34 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                             } else if (nextStatus == 'PICKUP_COMPLETED') {
                               _confirmPickupCompleted(context, doc.id, storeName, storeLatLng, riderLatLng, items.length, isCod, grandTotal, pickupOrderNum: pickupOrderNum);
                             } else if (nextStatus == 'REACHED_CUSTOMER') {
-                              _handleReachedCustomerLocation(context, doc.id, customerLatLng, riderLatLng);
+                              final custInst = (data['deliveryInstructions'] ?? data['instructions'] ?? data['note'] ?? data['customerNote'] ?? '').toString();
+                              _handleReachedCustomerLocation(
+                                context,
+                                doc.id,
+                                orderId,
+                                customerLatLng,
+                                riderLatLng,
+                                isCod: isCod,
+                                grandTotal: grandTotal,
+                                instructions: custInst,
+                                deliveryOrderNum: deliveryOrderNum,
+                                batchTotal: batchTotal,
+                              );
                             } else if (nextStatus == 'OTP') {
-                              _showOtpVerifyDialog(context, doc.id, otp, isCod, grandTotal, deliveryOrderNum: deliveryOrderNum);
+                              final orderPayout = ParseUtils.toDouble(data['riderPayout'] ?? data['deliveryFee'], 35.0);
+                              final batchWithId = (data['batchedWithOrderId'] ?? '').toString();
+                              _openDeliveryCompletionScreen(
+                                context,
+                                docId: doc.id,
+                                orderId: orderId,
+                                expectedOtp: otp,
+                                isCod: isCod,
+                                grandTotal: grandTotal,
+                                currentOrderPayout: orderPayout,
+                                deliveryOrderNum: deliveryOrderNum,
+                                batchTotal: batchTotal,
+                                batchWithOrderId: batchWithId,
+                              );
                             }
                           },
                           child: Text(
@@ -1794,5 +1942,351 @@ class _RadarPulsePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _RadarPulsePainter oldDelegate) {
     return oldDelegate.isActive != isActive || oldDelegate.color != color;
+  }
+}
+
+
+class _DeliveryCompletionScreen extends StatefulWidget {
+  final String docId;
+  final String orderId;
+  final String expectedOtp;
+  final bool isCod;
+  final double grandTotal;
+  final Map<String, dynamic> partnerData;
+  final int deliveryOrderNum;
+  final int batchTotal;
+  final Future<void> Function(double collectedAmt, String note) onSubmitDelivery;
+
+  const _DeliveryCompletionScreen({
+    required this.docId,
+    required this.orderId,
+    required this.expectedOtp,
+    required this.isCod,
+    required this.grandTotal,
+    required this.partnerData,
+    required this.deliveryOrderNum,
+    required this.batchTotal,
+    required this.onSubmitDelivery,
+  });
+
+  @override
+  State<_DeliveryCompletionScreen> createState() => _DeliveryCompletionScreenState();
+}
+
+class _DeliveryCompletionScreenState extends State<_DeliveryCompletionScreen> {
+  final _amountCtrl = TextEditingController();
+  final _reAmountCtrl = TextEditingController();
+  final _otpCtrl = TextEditingController();
+  final _noteCtrl = TextEditingController();
+  String _upiId = '';
+  bool _submitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _upiId = (widget.partnerData['upiId'] ?? '').toString().trim();
+  }
+
+  @override
+  void dispose() {
+    _amountCtrl.dispose();
+    _reAmountCtrl.dispose();
+    _otpCtrl.dispose();
+    _noteCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _editUpiScanner() async {
+    final upiCtrl = TextEditingController(text: _upiId);
+    final String? saved = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('Add / Update UPI Scanner', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Enter your UPI ID (e.g. name@ybl, phone@okicici) to generate your live payment QR scanner.',
+              style: TextStyle(fontSize: 12, color: AppColors.textMuted),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: upiCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Your UPI ID',
+                hintText: '9876543210@ybl',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('CANCEL')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.primaryEmerald, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, upiCtrl.text.trim()),
+            child: const Text('SAVE QR'),
+          ),
+        ],
+      ),
+    );
+
+    if (saved != null && saved.isNotEmpty) {
+      setState(() => _upiId = saved);
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid != null) {
+        await FirebaseFirestore.instance.collection('delivery_partners').doc(uid).set({
+          'upiId': saved,
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      }
+    }
+  }
+
+  Future<void> _submit() async {
+    final enteredOtp = _otpCtrl.text.trim();
+    if (widget.expectedOtp.isNotEmpty && enteredOtp != widget.expectedOtp) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('❌ Incorrect OTP! Please check with customer.'), backgroundColor: AppColors.accentRed),
+      );
+      return;
+    }
+
+    double collectedAmt = 0;
+    if (widget.isCod) {
+      collectedAmt = ParseUtils.toDouble(_amountCtrl.text.trim());
+      final reEnteredAmt = ParseUtils.toDouble(_reAmountCtrl.text.trim());
+      if (collectedAmt < widget.grandTotal.roundToDouble()) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('❌ Enter full amount ₹${widget.grandTotal.toStringAsFixed(0)}'),
+            backgroundColor: AppColors.accentRed,
+          ),
+        );
+        return;
+      }
+      if (reEnteredAmt != collectedAmt) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('❌ Collected amount and Re-entered amount do not match!'),
+            backgroundColor: AppColors.accentRed,
+          ),
+        );
+        return;
+      }
+    }
+
+    setState(() => _submitting = true);
+    try {
+      await widget.onSubmitDelivery(collectedAmt, _noteCtrl.text.trim());
+      if (mounted) Navigator.pop(context, true);
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String partnerName = (widget.partnerData['name'] ?? 'Flash2Mart Partner').toString();
+    final String upiUri =
+        'upi://pay?pa=$_upiId&pn=${Uri.encodeComponent(partnerName)}&am=${widget.grandTotal.toStringAsFixed(0)}&cu=INR';
+    final String btnTitle = widget.batchTotal > 1
+        ? '${widget.deliveryOrderNum} DELIVERY COMPLETED'
+        : 'DELIVERY COMPLETED';
+
+    return Scaffold(
+      backgroundColor: AppColors.bgLight,
+      appBar: AppBar(
+        backgroundColor: AppColors.primaryDark,
+        foregroundColor: Colors.white,
+        title: Text(
+          widget.batchTotal > 1 ? 'Complete Delivery (${widget.deliveryOrderNum} of ${widget.batchTotal})' : 'Complete Delivery',
+          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+        ),
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: widget.isCod ? const Color(0xFFFEF2F2) : AppColors.primaryLight,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: widget.isCod ? AppColors.accentRed : AppColors.primaryEmerald,
+                  width: 1.4,
+                ),
+              ),
+              child: Column(
+                children: [
+                  Text(
+                    widget.isCod ? 'AMOUNT TO COLLECT (COD)' : 'PAID ONLINE',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w900,
+                      color: widget.isCod ? AppColors.accentRed : AppColors.primaryEmerald,
+                      letterSpacing: 0.6,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        widget.isCod ? Icons.payments_rounded : Icons.verified_rounded,
+                        color: widget.isCod ? AppColors.accentRed : AppColors.primaryEmerald,
+                        size: 28,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        widget.isCod ? '₹${widget.grandTotal.toStringAsFixed(0)}' : '₹0',
+                        style: TextStyle(
+                          fontSize: 30,
+                          fontWeight: FontWeight.w900,
+                          color: widget.isCod ? AppColors.accentRed : AppColors.primaryEmerald,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            if (widget.isCod) ...[
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.borderSubtle),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                      controller: _amountCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        labelText: 'Enter Collected Amount (₹${widget.grandTotal.toStringAsFixed(0)})',
+                        prefixText: '₹ ',
+                        border: const OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _reAmountCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        labelText: 'Re-enter Collected Amount',
+                        prefixText: '₹ ',
+                        border: const OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.borderSubtle),
+                ),
+                child: Column(
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('📱 UPI Scanner', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+                        TextButton.icon(
+                          onPressed: _editUpiScanner,
+                          icon: const Icon(Icons.qr_code_2_rounded, size: 18),
+                          label: Text(_upiId.isEmpty ? 'Add UPI Scanner' : 'Change UPI', style: const TextStyle(fontWeight: FontWeight.bold)),
+                        ),
+                      ],
+                    ),
+                    if (_upiId.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      QrImageView(
+                        data: upiUri,
+                        version: QrVersions.auto,
+                        size: 170,
+                        backgroundColor: Colors.white,
+                      ),
+                      const SizedBox(height: 6),
+                      Text('UPI ID: $_upiId', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.textMuted)),
+                    ] else
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 12),
+                        child: Text(
+                          'Tap "Add UPI Scanner" above to add your UPI ID and show a scannable QR code to the customer.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 12, color: AppColors.textMuted),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.borderSubtle),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('🔐 Enter Delivery OTP', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _otpCtrl,
+                    keyboardType: TextInputType.number,
+                    maxLength: 4,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 8),
+                    decoration: const InputDecoration(hintText: '••••', border: OutlineInputBorder()),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _noteCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Doorstep Note (Optional)',
+                      hintText: 'e.g. Handed to customer',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              height: 52,
+              child: ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primaryEmerald,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+                onPressed: _submitting ? null : _submit,
+                child: _submitting
+                    ? const CircularProgressIndicator(color: Colors.white)
+                    : Text(btnTitle, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
