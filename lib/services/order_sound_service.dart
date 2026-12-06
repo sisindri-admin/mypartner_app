@@ -24,38 +24,41 @@ class OrderSoundService {
   static bool get isPlaying => _isPlaying;
   static bool get isMuted => _isMuted;
 
-  /// Configure Audio Context for loud alarm stream (cuts through silent/vibrate & max volume)
+  static AudioContext _buildAudioContext() {
+    return AudioContext(
+      android: AudioContextAndroid(
+        isSpeakerphoneOn: false,
+        stayAwake: false,
+        contentType: AndroidContentType.sonification,
+        usageType: AndroidUsageType.alarm,
+        audioFocus: AndroidAudioFocus.gainTransientMayDuck,
+      ),
+      iOS: AudioContextIOS(
+        category: AVAudioSessionCategory.playback,
+        options: {
+          AVAudioSessionOptions.duckOthers,
+          AVAudioSessionOptions.defaultToSpeaker,
+        },
+      ),
+    );
+  }
+
+  /// Configure Audio Context for loud alarm stream
   static Future<void> _configureAudioContext() async {
     try {
-      final audioContext = AudioContext(
-        android: AudioContextAndroid(
-          isSpeakerphoneOn: false,
-          stayAwake: false,
-          contentType: AndroidContentType.music,
-          usageType: AndroidUsageType.alarm,
-          audioFocus: AndroidAudioFocus.gainTransientMayDuck,
-        ),
-        iOS: AudioContextIOS(
-          category: AVAudioSessionCategory.playback,
-          options: {
-            AVAudioSessionOptions.duckOthers,
-            AVAudioSessionOptions.defaultToSpeaker,
-          },
-        ),
-      );
-      await AudioPlayer.global.setAudioContext(audioContext);
+      await AudioPlayer.global.setAudioContext(_buildAudioContext());
     } catch (e) {
       debugPrint('Audio context config error: $e');
     }
   }
 
-  /// Ensure ringtone is actively playing (restarts if Android stopped it)
+  /// Ensure ringtone is actively playing (never interrupts if already playing)
   static Future<void> ensureLoopingAlert() async {
+    if (_isStarting || _isMuted) return;
     if (!_isPlaying) {
       await startLoopingAlert();
       return;
     }
-    if (_isStarting || _isMuted) return;
     try {
       if (_player == null || _player!.state != PlayerState.playing) {
         _isPlaying = false;
@@ -75,10 +78,8 @@ class OrderSoundService {
     _isMuted = false;
 
     try {
-      // 1. Configure audio routing
       await _configureAudioContext();
 
-      // 2. Play ringtone audio
       bool audioStarted = false;
       try {
         await _completeSub?.cancel();
@@ -86,26 +87,14 @@ class OrderSoundService {
         if (_player != null) {
           try { await _player!.stop(); } catch (_) {}
           try { await _player!.dispose(); } catch (_) {}
+          _player = null;
         }
         _player = AudioPlayer();
+        await _player!.setAudioContext(_buildAudioContext());
         await _player!.setReleaseMode(ReleaseMode.loop);
         await _player!.setVolume(1.0);
 
-        _completeSub = _player!.onPlayerComplete.listen((_) async {
-          if (_isPlaying && !_isMuted && _player != null) {
-            try {
-              await _player!.play(AssetSource('sounds/order_ringtone.mp3'));
-            } catch (_) {
-              if (_cachedAudioBytes != null) {
-                try {
-                  await _player!.play(BytesSource(_cachedAudioBytes!));
-                } catch (_) {}
-              }
-            }
-          }
-        });
-
-        // Strategy A: AssetSource primary (most reliable on Android 13/14/15)
+        // Strategy A: AssetSource primary
         try {
           await _player!.play(AssetSource('sounds/order_ringtone.mp3'));
           audioStarted = true;
@@ -119,37 +108,32 @@ class OrderSoundService {
             _cachedAudioBytes ??= (await rootBundle.load('assets/sounds/order_ringtone.mp3')).buffer.asUint8List();
             await _player!.play(BytesSource(_cachedAudioBytes!));
             audioStarted = true;
-          } catch (_) {
-            try {
-              await _player!.play(AssetSource('assets/sounds/order_ringtone.mp3'));
-              audioStarted = true;
-            } catch (_) {}
-          }
+          } catch (_) {}
         }
       } catch (e) {
         debugPrint('AudioPlayer setup error: $e');
       }
 
-    // 3. Tactile Haptic Vibration Pulses every 1.2s
-    _vibrationTimer?.cancel();
-    _vibrationTimer = Timer.periodic(const Duration(milliseconds: 1200), (_) {
-      HapticFeedback.heavyImpact();
-    });
+      // 3. Tactile Haptic Vibration Pulses every 1.2s
+      _vibrationTimer?.cancel();
+      _vibrationTimer = Timer.periodic(const Duration(milliseconds: 1200), (_) {
+        HapticFeedback.heavyImpact();
+      });
 
-    // 3b. Watchdog: keep ringtone looping even if Android pauses MediaPlayer
-    _watchdogTimer?.cancel();
-    _watchdogTimer = Timer.periodic(const Duration(seconds: 3), (_) async {
-      if (!_isPlaying || _isMuted || _isStarting) return;
-      try {
-        if (_player == null || _player!.state != PlayerState.playing) {
-          await _player?.play(AssetSource('sounds/order_ringtone.mp3'));
+      // 3b. Watchdog: if Android stops MediaPlayer, cleanly recreate and restart
+      _watchdogTimer?.cancel();
+      _watchdogTimer = Timer.periodic(const Duration(seconds: 3), (_) async {
+        if (!_isPlaying || _isMuted || _isStarting) return;
+        try {
+          if (_player == null || _player!.state != PlayerState.playing) {
+            _isPlaying = false;
+            await startLoopingAlert();
+          }
+        } catch (_) {
+          _isPlaying = false;
+          await startLoopingAlert();
         }
-      } catch (_) {
-        if (_cachedAudioBytes != null && _player != null) {
-          try { await _player!.play(BytesSource(_cachedAudioBytes!)); } catch (_) {}
-        }
-      }
-    });
+      });
 
       // 4. Guaranteed Native System Sound Fallback if AudioPlayer failed
       if (!audioStarted) {
