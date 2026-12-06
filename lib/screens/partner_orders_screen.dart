@@ -31,9 +31,27 @@ class PartnerOrdersScreen extends StatefulWidget {
 class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
   late final Stream<QuerySnapshot> _ordersStream;
   final Set<String> _expandedMapIds = {};
+  final Map<String, Map<String, String>> _customerCache = {};
+  final Set<String> _customerFetching = {};
   int _todayTrips = 0;
   double _todayPay = 0;
   bool _isFetchingLocation = false;
+
+  void _ensureCustomerLoaded(String userId) {
+    if (userId.isEmpty || _customerCache.containsKey(userId) || _customerFetching.contains(userId)) return;
+    _customerFetching.add(userId);
+    FirebaseFirestore.instance.collection('users').doc(userId).get().then((doc) {
+      if (!doc.exists) return;
+      final d = doc.data() ?? {};
+      final name = (d['name'] ?? d['fullName'] ?? d['displayName'] ?? '').toString().trim();
+      final phone = (d['phone'] ?? d['phoneNumber'] ?? '').toString().trim();
+      if (mounted) {
+        setState(() {
+          _customerCache[userId] = {'name': name, 'phone': phone};
+        });
+      }
+    }).catchError((_) {});
+  }
 
   @override
   void initState() {
@@ -138,11 +156,12 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
   }
 
   Future<void> _callPhone(String phone) async {
-    if (phone.trim().isEmpty) return;
-    final uri = Uri(scheme: 'tel', path: phone.trim());
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri);
-    }
+    final clean = phone.replaceAll(RegExp(r'[^\d+]'), '');
+    if (clean.isEmpty) return;
+    final uri = Uri(scheme: 'tel', path: clean);
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {}
   }
 
   Future<void> _callMerchant(BuildContext context, Map<String, dynamic> data) async {
@@ -882,7 +901,7 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                         ),
                         onPressed: () => Navigator.pop(eCtx),
                         child: const Text(
-                          'NEXT ORDER',
+                          'NEW ORDERS',
                           style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900, letterSpacing: 0.6),
                         ),
                       ),
@@ -942,25 +961,27 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
     );
 
     if (completed == true && context.mounted) {
-      double earnedTotal = currentOrderPayout;
       final bool isMultiAllDone = batchTotal > 1 && deliveryOrderNum >= batchTotal;
-      if (isMultiAllDone && batchWithOrderId.isNotEmpty) {
-        try {
-          final partnerOrderDoc = await FirebaseFirestore.instance.collection('orders').doc(batchWithOrderId).get();
-          if (partnerOrderDoc.exists) {
-            final pd = partnerOrderDoc.data() ?? {};
-            earnedTotal += ParseUtils.toDouble(pd['riderPayout'] ?? pd['deliveryFee'], 35.0);
-          }
-        } catch (_) {}
+      if (batchTotal == 1 || isMultiAllDone) {
+        double earnedTotal = currentOrderPayout;
+        if (isMultiAllDone && batchWithOrderId.isNotEmpty) {
+          try {
+            final partnerOrderDoc = await FirebaseFirestore.instance.collection('orders').doc(batchWithOrderId).get();
+            if (partnerOrderDoc.exists) {
+              final pd = partnerOrderDoc.data() ?? {};
+              earnedTotal += ParseUtils.toDouble(pd['riderPayout'] ?? pd['deliveryFee'], 35.0);
+            }
+          } catch (_) {}
+        }
+        if (context.mounted) {
+          await _showEarnedAmountScreen(
+            context,
+            earnedAmount: earnedTotal,
+            isMultiAllDone: isMultiAllDone,
+          );
+        }
       }
-      if (context.mounted) {
-        await _showEarnedAmountScreen(
-          context,
-          earnedAmount: earnedTotal,
-          isMultiAllDone: isMultiAllDone,
-        );
-        await _loadTodayStats();
-      }
+      await _loadTodayStats();
     }
   }
 
@@ -1277,7 +1298,15 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
               final rawStatus = (data['orderStatus'] ?? data['status'] ?? 'Placed').toString();
               final storeName = (data['storeName'] ?? 'Flash2Mart Store').toString();
               final address = (data['deliveryAddress'] ?? 'Nellore, AP').toString();
-              final phone = (data['userPhone'] ?? data['customerPhone'] ?? '').toString();
+              final custUid = (data['userId'] ?? data['customerId'] ?? '').toString().trim();
+              if (!widget.showAvailablePool && custUid.isNotEmpty) {
+                _ensureCustomerLoaded(custUid);
+              }
+              final cachedCust = _customerCache[custUid] ?? const <String, String>{};
+              final rawCustName = (data['customerName'] ?? data['userName'] ?? data['deliveryName'] ?? cachedCust['name'] ?? '').toString().trim();
+              final displayCustomerName = rawCustName.isNotEmpty ? rawCustName : 'Customer';
+              final rawPhone = (data['userPhone'] ?? data['customerPhone'] ?? cachedCust['phone'] ?? '').toString().trim();
+              final phone = rawPhone;
               final paymentMethod = (data['paymentMethod'] ?? 'COD').toString();
               final paymentStatus = (data['paymentStatus'] ?? '').toString().toLowerCase();
               final bool isCod = !paymentMethod.toUpperCase().contains('ONLINE') &&
@@ -1366,6 +1395,16 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      if (!widget.showAvailablePool)
+                        _buildBatchAndStepTracker(
+                          batchTotal: batchTotal,
+                          allBatchPickedUp: allBatchPickedUp,
+                          pickupOrderNum: pickupOrderNum,
+                          deliveryOrderNum: deliveryOrderNum,
+                          isStoreReachedOrLater: isStoreReachedOrLater,
+                          isOutForDeliveryOrLater: isOutForDeliveryOrLater,
+                          sLower: sLower,
+                        ),
                       if (!widget.showAvailablePool && !isOutForDeliveryOrLater)
                         Container(
                           width: double.infinity,
@@ -1641,25 +1680,31 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                                     ),
                                     const SizedBox(height: 2),
                                     Text(
-                                      (data['customerName'] ?? data['userName'] ?? 'Customer').toString(),
-                                      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w900, color: AppColors.primaryDark),
+                                      displayCustomerName,
+                                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: AppColors.primaryDark),
                                     ),
-                                    if (phone.isNotEmpty) ...[
-                                      const SizedBox(height: 6),
-                                      ElevatedButton.icon(
-                                        style: ElevatedButton.styleFrom(
-                                          backgroundColor: AppColors.primaryEmerald,
-                                          foregroundColor: Colors.white,
-                                          elevation: 0,
-                                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                          minimumSize: Size.zero,
-                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                        ),
-                                        onPressed: () => _callPhone(phone),
-                                        icon: const Icon(Icons.call_rounded, size: 15),
-                                        label: const Text('Call', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                                    const SizedBox(height: 6),
+                                    ElevatedButton.icon(
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: AppColors.primaryEmerald,
+                                        foregroundColor: Colors.white,
+                                        elevation: 0,
+                                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                                        minimumSize: Size.zero,
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                                       ),
-                                    ],
+                                      onPressed: () {
+                                        if (phone.isNotEmpty) {
+                                          _callPhone(phone);
+                                        } else {
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            const SnackBar(content: Text('Customer phone number not available.')),
+                                          );
+                                        }
+                                      },
+                                      icon: const Icon(Icons.call_rounded, size: 15),
+                                      label: const Text('Call', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                                    ),
                                   ],
                                 ),
                               ),
@@ -1849,6 +1894,117 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
     ),
   );
 },
+    );
+  }
+
+  Widget _buildBatchAndStepTracker({
+    required int batchTotal,
+    required bool allBatchPickedUp,
+    required int pickupOrderNum,
+    required int deliveryOrderNum,
+    required bool isStoreReachedOrLater,
+    required bool isOutForDeliveryOrLater,
+    required String sLower,
+  }) {
+    final int currentSubStep = (sLower == 'customer_location_reached')
+        ? 4
+        : (isOutForDeliveryOrLater ? 3 : (isStoreReachedOrLater ? 2 : 1));
+
+    Widget stepPill(int num, String label, bool done, bool active) {
+      final Color bg = done
+          ? AppColors.primaryLight
+          : (active ? const Color(0xFFFFEDD5) : const Color(0xFFF1F5F9));
+      final Color fg = done
+          ? AppColors.primaryEmerald
+          : (active ? const Color(0xFFEA580C) : AppColors.textMuted);
+      return Expanded(
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 4),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(color: active ? const Color(0xFFEA580C) : (done ? AppColors.primaryEmerald.withAlpha(90) : AppColors.borderSubtle)),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                done ? Icons.check_circle_rounded : (active ? Icons.radio_button_checked : Icons.circle_outlined),
+                size: 12,
+                color: fg,
+              ),
+              const SizedBox(width: 3),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: fg),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (batchTotal > 1) ...[
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(8),
+            margin: const EdgeInsets.only(bottom: 8),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: AppColors.borderSubtle),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  allBatchPickedUp
+                      ? 'DELIVERY PHASE • ${deliveryOrderNum == 1 ? 'Delivering Order 1 of $batchTotal' : 'Order 1 Done ✓ • Delivering Order 2 of $batchTotal'}'
+                      : 'PICKUP PHASE • ${pickupOrderNum == 1 ? 'Picking up Order 1 of $batchTotal' : 'Order 1 Picked Up ✓ • Picking up Order 2 of $batchTotal'}',
+                  style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: AppColors.primaryDark),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: allBatchPickedUp
+                      ? [
+                          stepPill(1, 'Pickups Done', true, false),
+                          const SizedBox(width: 4),
+                          stepPill(2, 'Drop 1', deliveryOrderNum > 1, deliveryOrderNum == 1),
+                          const SizedBox(width: 4),
+                          stepPill(3, 'Drop 2', false, deliveryOrderNum == 2),
+                        ]
+                      : [
+                          stepPill(1, 'Pickup 1', pickupOrderNum > 1, pickupOrderNum == 1),
+                          const SizedBox(width: 4),
+                          stepPill(2, 'Pickup 2', false, pickupOrderNum == 2),
+                          const SizedBox(width: 4),
+                          stepPill(3, 'Drops Next', false, false),
+                        ],
+                ),
+              ],
+            ),
+          ),
+        ],
+        Row(
+          children: [
+            stepPill(1, 'Accepted', currentSubStep > 1, currentSubStep == 1),
+            const SizedBox(width: 4),
+            stepPill(2, 'At Store', currentSubStep > 2, currentSubStep == 2),
+            const SizedBox(width: 4),
+            stepPill(3, 'Picked Up', currentSubStep > 3, currentSubStep == 3),
+            const SizedBox(width: 4),
+            stepPill(4, 'At Cust.', false, currentSubStep == 4),
+          ],
+        ),
+        const SizedBox(height: 10),
+      ],
     );
   }
 
