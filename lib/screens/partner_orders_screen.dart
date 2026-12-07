@@ -48,8 +48,8 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
         }
         if (!doc.exists) return;
         final d = doc.data() ?? {};
-        final name = (d['name'] ?? d['fullName'] ?? d['displayName'] ?? '').toString().trim();
-        final phone = (d['phone'] ?? d['phoneNumber'] ?? '').toString().trim();
+        final name = _firstNonEmpty([d['name'], d['fullName'], d['displayName']]);
+        final phone = _firstNonEmpty([d['phone'], d['phoneNumber'], d['mobile'], d['userPhone']]);
         if (mounted) {
           setState(() {
             _customerCache[userId] = {'name': name, 'phone': phone};
@@ -188,6 +188,55 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Store phone number not available.')),
+      );
+    }
+  }
+
+  String _firstNonEmpty(List<dynamic> values) {
+    for (final v in values) {
+      final s = (v ?? '').toString().trim();
+      if (s.isNotEmpty && s.toLowerCase() != 'null') return s;
+    }
+    return '';
+  }
+
+  Future<void> _callCustomer(BuildContext context, Map<String, dynamic> data, String cachedPhone) async {
+    String phone = _firstNonEmpty([
+      data['userPhone'],
+      data['customerPhone'],
+      data['phone'],
+      data['phoneNumber'],
+      data['mobile'],
+      cachedPhone,
+    ]);
+    if (phone.isEmpty) {
+      final custUid = _firstNonEmpty([data['userId'], data['customerId']]);
+      if (custUid.isNotEmpty) {
+        try {
+          var doc = await FirebaseFirestore.instance.collection('customers').doc(custUid).get();
+          if (!doc.exists) {
+            doc = await FirebaseFirestore.instance.collection('users').doc(custUid).get();
+          }
+          if (doc.exists) {
+            final d = doc.data() ?? {};
+            phone = _firstNonEmpty([d['phone'], d['phoneNumber'], d['mobile'], d['userPhone']]);
+            final name = _firstNonEmpty([d['name'], d['fullName'], d['displayName']]);
+            if (mounted && (phone.isNotEmpty || name.isNotEmpty)) {
+              setState(() {
+                _customerCache[custUid] = {'name': name, 'phone': phone};
+              });
+            }
+          }
+        } catch (_) {}
+      }
+    }
+    if (phone.isNotEmpty) {
+      await _callPhone(phone);
+      return;
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Customer phone number not available.')),
       );
     }
   }
@@ -1297,9 +1346,20 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
           final custUid = (data['userId'] ?? data['customerId'] ?? '').toString().trim();
           if (custUid.isNotEmpty) _ensureCustomerLoaded(custUid);
           final cachedCust = _customerCache[custUid] ?? const <String, String>{};
-          final rawCustName = (data['customerName'] ?? data['userName'] ?? data['deliveryName'] ?? cachedCust['name'] ?? '').toString().trim();
+          final rawCustName = _firstNonEmpty([
+            data['customerName'],
+            data['userName'],
+            data['deliveryName'],
+            cachedCust['name'],
+          ]);
           final displayCustomerName = rawCustName.isNotEmpty ? rawCustName : 'Customer';
-          final phone = (data['userPhone'] ?? data['customerPhone'] ?? cachedCust['phone'] ?? '').toString().trim();
+          final phone = _firstNonEmpty([
+            data['userPhone'],
+            data['customerPhone'],
+            data['phone'],
+            data['phoneNumber'],
+            cachedCust['phone'],
+          ]);
           final paymentMethod = (data['paymentMethod'] ?? 'COD').toString();
           final paymentStatus = (data['paymentStatus'] ?? '').toString().toLowerCase();
           final bool isCod = !paymentMethod.toUpperCase().contains('ONLINE') &&
@@ -1606,15 +1666,7 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                                       ),
-                                      onPressed: () {
-                                        if (phone.isNotEmpty) {
-                                          _callPhone(phone);
-                                        } else {
-                                          ScaffoldMessenger.of(context).showSnackBar(
-                                            const SnackBar(content: Text('Customer phone number not available.')),
-                                          );
-                                        }
-                                      },
+                                      onPressed: () => _callCustomer(context, data, phone),
                                       icon: const Icon(Icons.call_rounded, size: 17),
                                       label: const Text('Call', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13)),
                                     ),
@@ -2421,7 +2473,7 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                           final sName = (d['storeName'] ?? 'Store').toString();
                           final cUid = (d['userId'] ?? d['customerId'] ?? '').toString().trim();
                           final cached = _customerCache[cUid] ?? const <String, String>{};
-                          final cName = (d['customerName'] ?? d['userName'] ?? d['deliveryName'] ?? cached['name'] ?? 'Customer').toString().trim();
+                          final cName = _firstNonEmpty([d['customerName'], d['userName'], d['deliveryName'], cached['name'], 'Customer']);
                           final rawS = (d['orderStatus'] ?? d['status'] ?? '').toString();
                           final picked = _isPickedUpStatus(rawS);
                           return Column(
