@@ -1280,6 +1280,473 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
           );
         }
 
+        if (!widget.showAvailablePool) {
+          final doc = list.first;
+          final data = doc.data() as Map<String, dynamic>;
+          final orderId = (data['orderId'] ?? doc.id).toString();
+          final rawStatus = (data['orderStatus'] ?? data['status'] ?? 'Placed').toString();
+          final storeName = (data['storeName'] ?? 'Flash2Mart Store').toString();
+          final storeAddress = (data['storeAddress'] ?? data['merchantLocationAddress'] ?? '').toString().trim();
+          final address = (data['deliveryAddress'] ?? 'Nellore, AP').toString();
+          final custUid = (data['userId'] ?? data['customerId'] ?? '').toString().trim();
+          if (custUid.isNotEmpty) _ensureCustomerLoaded(custUid);
+          final cachedCust = _customerCache[custUid] ?? const <String, String>{};
+          final rawCustName = (data['customerName'] ?? data['userName'] ?? data['deliveryName'] ?? cachedCust['name'] ?? '').toString().trim();
+          final displayCustomerName = rawCustName.isNotEmpty ? rawCustName : 'Customer';
+          final phone = (data['userPhone'] ?? data['customerPhone'] ?? cachedCust['phone'] ?? '').toString().trim();
+          final paymentMethod = (data['paymentMethod'] ?? 'COD').toString();
+          final paymentStatus = (data['paymentStatus'] ?? '').toString().toLowerCase();
+          final bool isCod = !paymentMethod.toUpperCase().contains('ONLINE') &&
+              !paymentMethod.toUpperCase().contains('UPI') &&
+              paymentStatus != 'paid';
+          final grandTotal = ParseUtils.toDouble(data['grandTotal'] ?? data['totalAmount'] ?? data['itemTotal']);
+          final otp = (data['deliveryOtp'] ?? '').toString();
+          final List items = (data['items'] is List) ? data['items'] as List : [];
+
+          final storeLatLng = _resolveStorePoint(data);
+          final customerLatLng = _resolveCustomerPoint(data);
+
+          final sLower = rawStatus.toLowerCase().replaceAll(' ', '_');
+          final bool isStoreReachedOrLater = sLower == 'reached_store' ||
+              sLower == 'picked_up' ||
+              sLower == 'out_for_delivery' ||
+              sLower == 'customer_location_reached';
+          final bool isOutForDeliveryOrLater = sLower == 'picked_up' ||
+              sLower == 'out_for_delivery' ||
+              sLower == 'customer_location_reached';
+          final bool isMerchantReady = data['merchantReady'] == true ||
+              data['isReadyForPickup'] == true ||
+              sLower == 'ready' ||
+              sLower == 'ready_for_pickup' ||
+              sLower == 'packed' ||
+              sLower == 'packing_ready';
+
+          final int pickedUpCount = myActiveOrders.where((d) {
+            final m = d.data() as Map<String, dynamic>;
+            return _isPickedUpStatus((m['orderStatus'] ?? m['status'] ?? '').toString());
+          }).length;
+          final int pickupOrderNum = pickedUpCount + 1;
+          final int batchTotal = myActiveOrders.length > 1
+              ? myActiveOrders.length
+              : (data['isBatchedOrder'] == true ? 2 : 1);
+          final int deliveryOrderNum = batchTotal > 1
+              ? (myActiveOrders.length == 1 ? batchTotal : 1)
+              : 1;
+
+          String btnLabel = batchTotal > 1
+              ? (pickupOrderNum == 1 ? 'Reached 1st pickup location' : 'Reached 2nd pickup location')
+              : 'Reached pickup location';
+          String nextStatus = 'REACHED_PICKUP';
+
+          if (sLower == 'reached_store') {
+            btnLabel = 'PICKUP COMPLETED';
+            nextStatus = 'PICKUP_COMPLETED';
+          } else if (sLower == 'picked_up' || sLower == 'out_for_delivery') {
+            btnLabel = 'REACHED CUSTOMER LOCATION';
+            nextStatus = 'REACHED_CUSTOMER';
+          } else if (sLower == 'customer_location_reached') {
+            btnLabel = batchTotal > 1 ? '$deliveryOrderNum DELIVERY COMPLETED' : 'DELIVERY COMPLETED';
+            nextStatus = 'OTP';
+          }
+
+          return Container(
+            color: Colors.white,
+            child: Column(
+              children: [
+                // Clean Top Bar: 3-line Menu (Task List) on Left, SOS & Help on Right
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      IconButton(
+                        tooltip: 'Task List',
+                        onPressed: () => _showTaskListSheet(context, myActiveOrders),
+                        icon: const Icon(Icons.menu_rounded, size: 26, color: AppColors.primaryDark),
+                        style: IconButton.styleFrom(
+                          backgroundColor: const Color(0xFFF1F5F9),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                      Row(
+                        children: [
+                          TextButton.icon(
+                            style: TextButton.styleFrom(
+                              backgroundColor: const Color(0xFFFEF2F2),
+                              foregroundColor: AppColors.accentRed,
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                            ),
+                            onPressed: () => _showSosDialog(context),
+                            icon: const Icon(Icons.sos_rounded, size: 18),
+                            label: const Text('SOS', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12)),
+                          ),
+                          const SizedBox(width: 8),
+                          TextButton.icon(
+                            style: TextButton.styleFrom(
+                              backgroundColor: const Color(0xFFF1F5F9),
+                              foregroundColor: AppColors.primaryDark,
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                            ),
+                            onPressed: () => _showReportIssueDialog(context, doc.id),
+                            icon: const Icon(Icons.headset_mic_rounded, size: 17),
+                            label: const Text('Help', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1, color: AppColors.borderSubtle),
+                Expanded(
+                  child: RefreshIndicator(
+                    color: AppColors.primaryEmerald,
+                    onRefresh: _handleRefresh,
+                    child: SingleChildScrollView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(18, 14, 18, 20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (batchTotal > 1)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                    decoration: BoxDecoration(
+                                      color: allBatchPickedUp ? AppColors.accentIndigo : const Color(0xFFFFEDD5),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      allBatchPickedUp
+                                          ? 'Delivery $deliveryOrderNum of $batchTotal'
+                                          : 'Pickup $pickupOrderNum of $batchTotal',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w900,
+                                        color: allBatchPickedUp ? Colors.white : const Color(0xFFEA580C),
+                                      ),
+                                    ),
+                                  ),
+                                  const Spacer(),
+                                  Text(
+                                    rawStatus.toUpperCase(),
+                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: AppColors.primaryEmerald),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          _buildBatchAndStepTracker(
+                            batchTotal: batchTotal,
+                            allBatchPickedUp: allBatchPickedUp,
+                            pickupOrderNum: pickupOrderNum,
+                            deliveryOrderNum: deliveryOrderNum,
+                            isStoreReachedOrLater: isStoreReachedOrLater,
+                            isOutForDeliveryOrLater: isOutForDeliveryOrLater,
+                            sLower: sLower,
+                          ),
+                          if (!isOutForDeliveryOrLater)
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                              margin: const EdgeInsets.only(bottom: 12),
+                              decoration: BoxDecoration(
+                                color: isMerchantReady ? const Color(0xFFD1FAE5) : const Color(0xFFFEF3C7),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    isMerchantReady ? Icons.check_circle_rounded : Icons.hourglass_top_rounded,
+                                    size: 16,
+                                    color: isMerchantReady ? const Color(0xFF047857) : const Color(0xFFB45309),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    isMerchantReady ? 'Ready for pickup!' : 'Order preparing at store...',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w900,
+                                      fontSize: 13,
+                                      color: isMerchantReady ? const Color(0xFF047857) : const Color(0xFFB45309),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            )
+                          else
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                              margin: const EdgeInsets.only(bottom: 12),
+                              decoration: BoxDecoration(
+                                color: isCod ? const Color(0xFFFEF2F2) : AppColors.primaryLight,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    isCod ? Icons.payments_rounded : Icons.verified_rounded,
+                                    size: 20,
+                                    color: isCod ? AppColors.accentRed : AppColors.primaryEmerald,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    isCod
+                                        ? 'COD COLLECT: ₹${grandTotal.toStringAsFixed(0)}'
+                                        : 'PAID ONLINE ($paymentMethod) • ₹0',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w900,
+                                      fontSize: 14,
+                                      color: isCod ? AppColors.accentRed : AppColors.primaryEmerald,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          if (isStoreReachedOrLater) ...[
+                            _buildHighlightedOrderId(orderId),
+                            const SizedBox(height: 14),
+                          ],
+                          const Text(
+                            'PICKUP ADDRESS',
+                            style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.textMuted, letterSpacing: 0.6),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            storeName,
+                            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: AppColors.primaryDark),
+                          ),
+                          if (storeAddress.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(storeAddress, style: const TextStyle(fontSize: 12.5, color: AppColors.textMuted, height: 1.35)),
+                          ],
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: AppColors.primaryDark,
+                                  side: const BorderSide(color: AppColors.borderSubtle, width: 1.3),
+                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                ),
+                                onPressed: () => _callMerchant(context, data),
+                                icon: const Icon(Icons.call_rounded, size: 18, color: AppColors.primaryEmerald),
+                                label: const Text('Call', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: ElevatedButton.icon(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF2563EB),
+                                    foregroundColor: Colors.white,
+                                    elevation: 0,
+                                    padding: const EdgeInsets.symmetric(vertical: 13),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                  ),
+                                  onPressed: () => _openSmartOrderMap(data, isOutForDeliveryOrLater, storeLatLng, customerLatLng),
+                                  icon: const Icon(Icons.map_rounded, size: 22),
+                                  label: Text(
+                                    isOutForDeliveryOrLater ? 'CUSTOMER MAP' : 'MAPS',
+                                    style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5, letterSpacing: 0.5),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 16),
+                            child: Divider(height: 1, color: AppColors.borderSubtle),
+                          ),
+                          const Text(
+                            'DELIVERY ADDRESS',
+                            style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.textMuted, letterSpacing: 0.6),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(address, style: const TextStyle(fontSize: 13, color: AppColors.textDark, height: 1.35)),
+                          if (isStoreReachedOrLater) ...[
+                            const SizedBox(height: 14),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const CircleAvatar(
+                                  radius: 20,
+                                  backgroundColor: AppColors.primaryLight,
+                                  child: Icon(Icons.person_rounded, color: AppColors.primaryEmerald, size: 22),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      const Text(
+                                        'Customer Details',
+                                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.textMuted),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        displayCustomerName,
+                                        style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900, color: AppColors.primaryDark),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      OutlinedButton.icon(
+                                        style: OutlinedButton.styleFrom(
+                                          foregroundColor: AppColors.primaryEmerald,
+                                          side: const BorderSide(color: AppColors.primaryEmerald, width: 1.3),
+                                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                        ),
+                                        onPressed: () {
+                                          if (phone.isNotEmpty) {
+                                            _callPhone(phone);
+                                          } else {
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              const SnackBar(content: Text('Customer phone number not available.')),
+                                            );
+                                          }
+                                        },
+                                        icon: const Icon(Icons.call_rounded, size: 17),
+                                        label: const Text('Call', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13)),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (items.isNotEmpty) ...[
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 14),
+                                child: Divider(height: 1, color: AppColors.borderSubtle),
+                              ),
+                              Text(
+                                'ORDER ITEMS (${items.length})',
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: AppColors.textMuted, letterSpacing: 0.5),
+                              ),
+                              const SizedBox(height: 6),
+                              ...items.map((item) {
+                                final m = (item is Map) ? item : <String, dynamic>{};
+                                final name = (m['name'] ?? m['title'] ?? 'Item').toString();
+                                final qty = ParseUtils.toInt(m['qty'] ?? m['quantity'], 1);
+                                return Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 3),
+                                  child: Text('• $qty x $name', style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: AppColors.primaryDark)),
+                                );
+                              }),
+                            ],
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                if (_isFetchingLocation)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      border: Border(top: BorderSide(color: AppColors.borderSubtle)),
+                    ),
+                    child: const Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.my_location_rounded, size: 16, color: AppColors.primaryEmerald),
+                            SizedBox(width: 8),
+                            Text(
+                              'Fetching your current location...',
+                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: AppColors.primaryDark),
+                            ),
+                          ],
+                        ),
+                        SizedBox(height: 8),
+                        ClipRRect(
+                          borderRadius: BorderRadius.all(Radius.circular(4)),
+                          child: LinearProgressIndicator(
+                            minHeight: 4,
+                            backgroundColor: AppColors.primaryLight,
+                            color: AppColors.primaryEmerald,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  SafeArea(
+                    top: false,
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+                      decoration: const BoxDecoration(
+                        color: Colors.white,
+                        border: Border(top: BorderSide(color: AppColors.borderSubtle)),
+                      ),
+                      child: SizedBox(
+                        width: double.infinity,
+                        height: 52,
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: nextStatus == 'REACHED_PICKUP' ? const Color(0xFFEA580C) : AppColors.primaryEmerald,
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          ),
+                          onPressed: () {
+                            if (nextStatus == 'REACHED_PICKUP') {
+                              _handleReachedPickupLocation(context, doc.id, storeName, storeLatLng, riderLatLng);
+                            } else if (nextStatus == 'PICKUP_COMPLETED') {
+                              _confirmPickupCompleted(context, doc.id, storeName, storeLatLng, riderLatLng, items.length, isCod, grandTotal, pickupOrderNum: pickupOrderNum);
+                            } else if (nextStatus == 'REACHED_CUSTOMER') {
+                              final custInst = (data['deliveryInstructions'] ?? data['instructions'] ?? data['note'] ?? data['customerNote'] ?? '').toString();
+                              _handleReachedCustomerLocation(
+                                context,
+                                doc.id,
+                                orderId,
+                                customerLatLng,
+                                riderLatLng,
+                                isCod: isCod,
+                                grandTotal: grandTotal,
+                                instructions: custInst,
+                                deliveryOrderNum: deliveryOrderNum,
+                                batchTotal: batchTotal,
+                              );
+                            } else if (nextStatus == 'OTP') {
+                              final orderPayout = ParseUtils.toDouble(data['riderPayout'] ?? data['deliveryFee'], 35.0);
+                              final batchWithId = (data['batchedWithOrderId'] ?? '').toString();
+                              _openDeliveryCompletionScreen(
+                                context,
+                                docId: doc.id,
+                                orderId: orderId,
+                                expectedOtp: otp,
+                                isCod: isCod,
+                                grandTotal: grandTotal,
+                                currentOrderPayout: orderPayout,
+                                deliveryOrderNum: deliveryOrderNum,
+                                batchTotal: batchTotal,
+                                batchWithOrderId: batchWithId,
+                              );
+                            }
+                          },
+                          child: Text(
+                            btnLabel,
+                            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        }
+
         return RefreshIndicator(
           color: AppColors.primaryEmerald,
           onRefresh: _handleRefresh,
@@ -1455,7 +1922,7 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                                     ),
                                     child: Text(
                                       allBatchPickedUp
-                                          ? 'Stop $deliveryOrderNum of $batchTotal'
+                                          ? 'Delivery $deliveryOrderNum of $batchTotal'
                                           : 'Pickup $pickupOrderNum of $batchTotal',
                                       style: TextStyle(
                                         fontSize: 11.5,
@@ -1897,6 +2364,132 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
     );
   }
 
+  void _showTaskListSheet(BuildContext context, List<QueryDocumentSnapshot> activeOrders) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 14),
+                  decoration: BoxDecoration(color: AppColors.borderSubtle, borderRadius: BorderRadius.circular(2)),
+                ),
+              ),
+              const Text('Task List', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: AppColors.primaryDark)),
+              const SizedBox(height: 16),
+              for (int i = 0; i < activeOrders.length; i++) ...[
+                Builder(builder: (_) {
+                  final d = activeOrders[i].data() as Map<String, dynamic>;
+                  final sName = (d['storeName'] ?? 'Store').toString();
+                  final cUid = (d['userId'] ?? d['customerId'] ?? '').toString().trim();
+                  final cached = _customerCache[cUid] ?? const <String, String>{};
+                  final cName = (d['customerName'] ?? d['userName'] ?? d['deliveryName'] ?? cached['name'] ?? 'Customer').toString().trim();
+                  final rawS = (d['orderStatus'] ?? d['status'] ?? '').toString();
+                  final picked = _isPickedUpStatus(rawS);
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (activeOrders.length > 1)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Text(
+                            'ORDER ${i + 1} OF ${activeOrders.length}',
+                            style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: AppColors.accentIndigo, letterSpacing: 0.5),
+                          ),
+                        ),
+                      Row(
+                        children: [
+                          Icon(
+                            picked ? Icons.check_circle_rounded : Icons.storefront_rounded,
+                            color: picked ? AppColors.primaryEmerald : const Color(0xFFEA580C),
+                            size: 22,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('Pickup from', style: TextStyle(fontSize: 11, color: AppColors.textMuted, fontWeight: FontWeight.w600)),
+                                Text(sName, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: AppColors.primaryDark)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      Container(
+                        margin: const EdgeInsets.only(left: 10, top: 2, bottom: 2),
+                        width: 2,
+                        height: 26,
+                        color: picked ? AppColors.primaryEmerald : AppColors.borderSubtle,
+                      ),
+                      Row(
+                        children: [
+                          const Icon(Icons.location_on_rounded, color: AppColors.accentRed, size: 22),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('Deliver to', style: TextStyle(fontSize: 11, color: AppColors.textMuted, fontWeight: FontWeight.w600)),
+                                Text(cName.isNotEmpty ? cName : 'Customer', style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: AppColors.primaryDark)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  );
+                }),
+                if (i < activeOrders.length - 1) const Divider(height: 24),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showSosDialog(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Row(
+          children: [
+            Icon(Icons.emergency_rounded, color: AppColors.accentRed, size: 28),
+            SizedBox(width: 8),
+            Text('Emergency SOS', style: TextStyle(fontWeight: FontWeight.w900, color: AppColors.accentRed)),
+          ],
+        ),
+        content: const Text(
+          'Need immediate emergency assistance? Tap below to call Emergency Services (112).',
+          style: TextStyle(fontSize: 13.5),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('CANCEL')),
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.accentRed, foregroundColor: Colors.white),
+            onPressed: () {
+              Navigator.pop(ctx);
+              _callPhone('112');
+            },
+            icon: const Icon(Icons.call_rounded, size: 18),
+            label: const Text('CALL 112', style: TextStyle(fontWeight: FontWeight.w900)),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildBatchAndStepTracker({
     required int batchTotal,
     required bool allBatchPickedUp,
@@ -1976,16 +2569,16 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                       ? [
                           stepPill(1, 'Pickups Done', true, false),
                           const SizedBox(width: 4),
-                          stepPill(2, 'Drop 1', deliveryOrderNum > 1, deliveryOrderNum == 1),
+                          stepPill(2, 'Delivery 1', deliveryOrderNum > 1, deliveryOrderNum == 1),
                           const SizedBox(width: 4),
-                          stepPill(3, 'Drop 2', false, deliveryOrderNum == 2),
+                          stepPill(3, 'Delivery 2', false, deliveryOrderNum == 2),
                         ]
                       : [
                           stepPill(1, 'Pickup 1', pickupOrderNum > 1, pickupOrderNum == 1),
                           const SizedBox(width: 4),
                           stepPill(2, 'Pickup 2', false, pickupOrderNum == 2),
                           const SizedBox(width: 4),
-                          stepPill(3, 'Drops Next', false, false),
+                          stepPill(3, 'Deliveries', false, false),
                         ],
                 ),
               ],
