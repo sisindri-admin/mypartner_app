@@ -2628,47 +2628,7 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (batchTotal > 1) ...[
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(8),
-            margin: const EdgeInsets.only(bottom: 8),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppColors.borderSubtle),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  allBatchPickedUp
-                      ? 'DELIVERY PHASE • ${deliveryOrderNum == 1 ? 'Delivering Order 1 of $batchTotal' : 'Order 1 Done ✓ • Delivering Order 2 of $batchTotal'}'
-                      : 'PICKUP PHASE • ${pickupOrderNum == 1 ? 'Picking up Order 1 of $batchTotal' : 'Order 1 Picked Up ✓ • Picking up Order 2 of $batchTotal'}',
-                  style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: AppColors.primaryDark),
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  children: allBatchPickedUp
-                      ? [
-                          stepPill(1, 'Pickups Done', true, false),
-                          const SizedBox(width: 4),
-                          stepPill(2, 'Delivery 1', deliveryOrderNum > 1, deliveryOrderNum == 1),
-                          const SizedBox(width: 4),
-                          stepPill(3, 'Delivery 2', false, deliveryOrderNum == 2),
-                        ]
-                      : [
-                          stepPill(1, 'Pickup 1', pickupOrderNum > 1, pickupOrderNum == 1),
-                          const SizedBox(width: 4),
-                          stepPill(2, 'Pickup 2', false, pickupOrderNum == 2),
-                          const SizedBox(width: 4),
-                          stepPill(3, 'Deliveries', false, false),
-                        ],
-                ),
-              ],
-            ),
-          ),
-        ],
+
         Row(
           children: [
             stepPill(1, 'Accepted', currentSubStep > 1, currentSubStep == 1),
