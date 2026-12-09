@@ -1053,87 +1053,244 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
     );
   }
 
+  Future<Map<String, double>> _calculateAndSaveOrderEarnings({
+    required String docId,
+    required double currentOrderPayout,
+    required bool isMultiAllDone,
+    required String batchWithOrderId,
+  }) async {
+    double basePay = currentOrderPayout;
+    double distanceKm = 0.0;
+    double perKmRate = 8.0;
+    double surgeBonus = 0.0;
+
+    try {
+      final pricingDoc = await FirebaseFirestore.instance.collection('app_settings').doc('pricing').get();
+      if (pricingDoc.exists) {
+        final pd = pricingDoc.data() ?? {};
+        perKmRate = ParseUtils.toDouble(pd['riderPerKmRate'], 8.0);
+        if (pd['isSurgeActive'] == true) {
+          surgeBonus = ParseUtils.toDouble(pd['surgeFee'], 0.0);
+        }
+      }
+    } catch (_) {}
+
+    Future<double> resolveOrderKm(String id) async {
+      final snap = await FirebaseFirestore.instance.collection('orders').doc(id).get();
+      if (!snap.exists) return 0.0;
+      final d = snap.data() ?? {};
+      final double tracked = ParseUtils.toDouble(d['traveledKm'], 0.0);
+      final sPt = _resolveStorePoint(d);
+      final cPt = _resolveCustomerPoint(d);
+      final double estRoadKm = _haversineKm(sPt, cPt) * 1.25;
+      final double chosen = tracked >= 0.25 ? tracked : estRoadKm;
+      if (surgeBonus <= 0) {
+        final orderSurge = ParseUtils.toDouble(d['surgeFee'] ?? d['surgeBonus'], 0.0);
+        if (orderSurge > 0) surgeBonus += orderSurge;
+      }
+      return chosen;
+    }
+
+    try {
+      distanceKm += await resolveOrderKm(docId);
+      if (isMultiAllDone && batchWithOrderId.isNotEmpty) {
+        final partnerSnap = await FirebaseFirestore.instance.collection('orders').doc(batchWithOrderId).get();
+        if (partnerSnap.exists) {
+          final pd = partnerSnap.data() ?? {};
+          basePay += ParseUtils.toDouble(pd['riderPayout'] ?? pd['deliveryFee'], 35.0);
+        }
+        distanceKm += await resolveOrderKm(batchWithOrderId);
+        if (surgeBonus > 0) surgeBonus = surgeBonus * 2;
+      }
+    } catch (_) {}
+
+    final double distancePay = (distanceKm * perKmRate).roundToDouble();
+    final double totalEarned = basePay + distancePay + surgeBonus;
+
+    try {
+      await FirebaseFirestore.instance.collection('orders').doc(docId).update({
+        'actualDistanceKm': double.parse(distanceKm.toStringAsFixed(2)),
+        'riderPerKmRate': perKmRate,
+        'distancePay': distancePay,
+        'surgeBonus': surgeBonus,
+        'totalRiderPayout': totalEarned,
+      });
+    } catch (_) {}
+
+    return {
+      'basePay': basePay,
+      'distanceKm': distanceKm,
+      'perKmRate': perKmRate,
+      'distancePay': distancePay,
+      'surgeBonus': surgeBonus,
+      'totalEarned': totalEarned,
+    };
+  }
+
   Future<void> _showEarnedAmountScreen(
     BuildContext context, {
-    required double earnedAmount,
+    required String docId,
+    required double currentOrderPayout,
     required bool isMultiAllDone,
+    required String batchWithOrderId,
   }) async {
     if (!context.mounted) return;
+    final Future<Map<String, double>> earningsFuture = _calculateAndSaveOrderEarnings(
+      docId: docId,
+      currentOrderPayout: currentOrderPayout,
+      isMultiAllDone: isMultiAllDone,
+      batchWithOrderId: batchWithOrderId,
+    );
+
     await Navigator.of(context).push(
       MaterialPageRoute(
         fullscreenDialog: true,
         builder: (eCtx) => Scaffold(
           backgroundColor: Colors.white,
           body: SafeArea(
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.all(28),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Container(
-                      width: 84,
-                      height: 84,
-                      decoration: const BoxDecoration(
-                        color: AppColors.primaryLight,
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(Icons.check_circle_rounded, color: AppColors.primaryEmerald, size: 54),
-                    ),
-                    const SizedBox(height: 18),
-                    Text(
-                      isMultiAllDone ? 'All Batch Orders Delivered!' : 'Order Delivered!',
-                      style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w900, color: AppColors.primaryDark),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      isMultiAllDone ? 'Total Earned for Both Orders' : 'Order Earnings Credited',
-                      style: const TextStyle(fontSize: 13.5, color: AppColors.textMuted, fontWeight: FontWeight.w600),
-                    ),
-                    const SizedBox(height: 22),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 16),
-                      decoration: BoxDecoration(
-                        color: AppColors.primaryLight,
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(color: AppColors.primaryEmerald.withAlpha(110), width: 1.5),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.payments_rounded, color: AppColors.primaryEmerald, size: 32),
-                          const SizedBox(width: 10),
-                          Text(
-                            '₹${earnedAmount.toStringAsFixed(0)}',
-                            style: const TextStyle(
-                              fontSize: 34,
-                              fontWeight: FontWeight.w900,
-                              color: AppColors.primaryEmerald,
+            child: FutureBuilder<Map<String, double>>(
+              future: earningsFuture,
+              builder: (ctx, snap) {
+                final bool loading = snap.connectionState == ConnectionState.waiting && !snap.hasData;
+                final data = snap.data ??
+                    {
+                      'basePay': currentOrderPayout,
+                      'distanceKm': 0.0,
+                      'perKmRate': 8.0,
+                      'distancePay': 0.0,
+                      'surgeBonus': 0.0,
+                      'totalEarned': currentOrderPayout,
+                    };
+                final double totalEarned = data['totalEarned'] ?? currentOrderPayout;
+                final double basePay = data['basePay'] ?? currentOrderPayout;
+                final double distanceKm = data['distanceKm'] ?? 0.0;
+                final double perKmRate = data['perKmRate'] ?? 8.0;
+                final double distancePay = data['distancePay'] ?? 0.0;
+                final double surgeBonus = data['surgeBonus'] ?? 0.0;
+
+                return Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(26),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Container(
+                          width: 84,
+                          height: 84,
+                          decoration: const BoxDecoration(
+                            color: AppColors.primaryLight,
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(Icons.check_circle_rounded, color: AppColors.primaryEmerald, size: 54),
+                        ),
+                        const SizedBox(height: 18),
+                        Text(
+                          isMultiAllDone ? 'All Batch Orders Delivered!' : 'Order Delivered!',
+                          style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w900, color: AppColors.primaryDark),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          loading
+                              ? 'Calculating distance & surge earnings...'
+                              : (isMultiAllDone ? 'Total Earned for Both Orders' : 'Order Earnings Credited'),
+                          style: const TextStyle(fontSize: 13.5, color: AppColors.textMuted, fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 20),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 16),
+                          decoration: BoxDecoration(
+                            color: AppColors.primaryLight,
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(color: AppColors.primaryEmerald.withAlpha(110), width: 1.5),
+                          ),
+                          child: loading
+                              ? const SizedBox(
+                                  width: 28,
+                                  height: 28,
+                                  child: CircularProgressIndicator(color: AppColors.primaryEmerald, strokeWidth: 3),
+                                )
+                              : Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.payments_rounded, color: AppColors.primaryEmerald, size: 32),
+                                    const SizedBox(width: 10),
+                                    Text(
+                                      '₹${totalEarned.toStringAsFixed(0)}',
+                                      style: const TextStyle(
+                                        fontSize: 34,
+                                        fontWeight: FontWeight.w900,
+                                        color: AppColors.primaryEmerald,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                        ),
+                        if (!loading) ...[
+                          const SizedBox(height: 18),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF8FAFC),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: AppColors.borderSubtle),
+                            ),
+                            child: Column(
+                              children: [
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    const Text('Base Order Pay', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textMuted)),
+                                    Text('₹${basePay.toStringAsFixed(0)}', style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: AppColors.primaryDark)),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      'Distance Pay (${distanceKm.toStringAsFixed(1)} km × ₹${perKmRate.toStringAsFixed(0)})',
+                                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textMuted),
+                                    ),
+                                    Text('+₹${distancePay.toStringAsFixed(0)}', style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: Color(0xFF2563EB))),
+                                  ],
+                                ),
+                                if (surgeBonus > 0) ...[
+                                  const SizedBox(height: 8),
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      const Text('Surge Bonus', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textMuted)),
+                                      Text('+₹${surgeBonus.toStringAsFixed(0)}', style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w900, color: Color(0xFFEA580C))),
+                                    ],
+                                  ),
+                                ],
+                              ],
                             ),
                           ),
                         ],
-                      ),
-                    ),
-                    const SizedBox(height: 36),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 52,
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primaryEmerald,
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        const SizedBox(height: 30),
+                        SizedBox(
+                          width: double.infinity,
+                          height: 52,
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.primaryEmerald,
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                            ),
+                            onPressed: () => Navigator.pop(eCtx),
+                            child: const Text(
+                              'GET NEXT ORDER',
+                              style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900, letterSpacing: 0.6),
+                            ),
+                          ),
                         ),
-                        onPressed: () => Navigator.pop(eCtx),
-                        child: const Text(
-                          'NEW ORDERS',
-                          style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900, letterSpacing: 0.6),
-                        ),
-                      ),
+                      ],
                     ),
-                  ],
-                ),
-              ),
+                  ),
+                );
+              },
             ),
           ),
         ),
@@ -1188,21 +1345,13 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
     if (completed == true && context.mounted) {
       final bool isMultiAllDone = batchTotal > 1 && deliveryOrderNum >= batchTotal;
       if (batchTotal == 1 || isMultiAllDone) {
-        double earnedTotal = currentOrderPayout;
-        if (isMultiAllDone && batchWithOrderId.isNotEmpty) {
-          try {
-            final partnerOrderDoc = await FirebaseFirestore.instance.collection('orders').doc(batchWithOrderId).get();
-            if (partnerOrderDoc.exists) {
-              final pd = partnerOrderDoc.data() ?? {};
-              earnedTotal += ParseUtils.toDouble(pd['riderPayout'] ?? pd['deliveryFee'], 35.0);
-            }
-          } catch (_) {}
-        }
         if (context.mounted) {
           await _showEarnedAmountScreen(
             context,
-            earnedAmount: earnedTotal,
+            docId: docId,
+            currentOrderPayout: currentOrderPayout,
             isMultiAllDone: isMultiAllDone,
+            batchWithOrderId: batchWithOrderId,
           );
         }
       }

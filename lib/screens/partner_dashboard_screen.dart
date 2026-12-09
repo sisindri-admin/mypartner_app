@@ -35,11 +35,13 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
   final ValueNotifier<List<Map<String, dynamic>>> _alertOrdersNotifier = ValueNotifier([]);
   Stream<DocumentSnapshot>? _partnerStream;
   Stream<QuerySnapshot>? _ordersStream;
+  late final Stream<DocumentSnapshot> _pricingStream;
   String? _streamUid;
 
   @override
   void initState() {
     super.initState();
+    _pricingStream = FirebaseFirestore.instance.collection('app_settings').doc('pricing').snapshots();
     _initStreams();
     _startGpsHeartbeat();
   }
@@ -118,12 +120,27 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
           .get();
 
       for (final oDoc in activeOrders.docs) {
-        final s = (oDoc.data()['orderStatus'] ?? oDoc.data()['status'] ?? '').toString().toLowerCase();
+        final oData = oDoc.data();
+        final s = (oData['orderStatus'] ?? oData['status'] ?? '').toString().toLowerCase();
         if (s == 'delivered' || s == 'completed' || s == 'cancelled' || s == 'rejected') continue;
+
+        double traveledKm = ParseUtils.toDouble(oData['traveledKm'], 0.0);
+        final double prevLat = ParseUtils.toDouble(oData['lastTrackedLat'], 0.0);
+        final double prevLng = ParseUtils.toDouble(oData['lastTrackedLng'], 0.0);
+        if (prevLat != 0.0 && prevLng != 0.0) {
+          final deltaKm = _haversineKm(LatLng(prevLat, prevLng), LatLng(pos.latitude, pos.longitude));
+          if (deltaKm >= 0.02 && deltaKm <= 5.0) {
+            traveledKm += deltaKm;
+          }
+        }
+
         await oDoc.reference.update({
           'deliveryPartnerLocation': geo,
           'deliveryPartnerLat': pos.latitude,
           'deliveryPartnerLng': pos.longitude,
+          'lastTrackedLat': pos.latitude,
+          'lastTrackedLng': pos.longitude,
+          'traveledKm': double.parse(traveledKm.toStringAsFixed(3)),
           'heading': pos.heading,
           'lastLocationUpdate': FieldValue.serverTimestamp(),
         });
@@ -733,6 +750,90 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
     );
   }
 
+  Widget _buildLiveSurgeBanner() {
+    return StreamBuilder<DocumentSnapshot>(
+      stream: _pricingStream,
+      builder: (context, snap) {
+        if (!snap.hasData || !snap.data!.exists) return const SizedBox.shrink();
+        final d = snap.data!.data() as Map<String, dynamic>? ?? {};
+        final bool isSurgeActive = d['isSurgeActive'] == true;
+        final double surgeFee = ParseUtils.toDouble(d['surgeFee'], 0.0);
+        if (!isSurgeActive || surgeFee <= 0) return const SizedBox.shrink();
+
+        final String surgeType = (d['surgeType'] ?? 'rain').toString().toLowerCase();
+        final String customText = (d['surgeAlertText'] ?? '').toString().trim();
+
+        final IconData icon;
+        final Color fg;
+        final Color bg;
+        final Color borderColor;
+        final String defaultMsg;
+
+        if (surgeType == 'rain') {
+          icon = Icons.water_drop_rounded;
+          fg = const Color(0xFF1D4ED8);
+          bg = const Color(0xFFEFF6FF);
+          borderColor = const Color(0xFF93C5FD);
+          defaultMsg = 'Rain Surge Active! Earn ₹${surgeFee.toStringAsFixed(0)} extra per order';
+        } else if (surgeType == 'peak') {
+          icon = Icons.bolt_rounded;
+          fg = const Color(0xFFEA580C);
+          bg = const Color(0xFFFFF7ED);
+          borderColor = const Color(0xFFFDBA74);
+          defaultMsg = 'Peak Surge Active! Earn ₹${surgeFee.toStringAsFixed(0)} extra per order';
+        } else {
+          icon = Icons.local_fire_department_rounded;
+          fg = const Color(0xFF6D28D9);
+          bg = const Color(0xFFF5F3FF);
+          borderColor = const Color(0xFFC4B5FD);
+          defaultMsg = 'Extra Surge Active! Earn ₹${surgeFee.toStringAsFixed(0)} extra per order';
+        }
+
+        final String message = customText.isNotEmpty ? customText : defaultMsg;
+
+        return Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          decoration: BoxDecoration(
+            color: bg,
+            border: Border(bottom: BorderSide(color: borderColor, width: 1.2)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: fg.withAlpha(24),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(icon, color: fg, size: 19),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  message,
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: fg),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: fg,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(
+                  '+₹${surgeFee.toStringAsFixed(0)}',
+                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: Colors.white),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = FirebaseAuth.instance.currentUser;
@@ -890,6 +991,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
           ),
           body: Column(
             children: [
+              _buildLiveSurgeBanner(),
               Expanded(child: IndexedStack(index: _currentIndex, children: pages)),
               StreamBuilder<QuerySnapshot>(
                 stream: _ordersStream,
