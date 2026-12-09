@@ -402,9 +402,19 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
     BuildContext context,
     String docId,
     Map<String, dynamic> data,
-    int currentActiveCount,
-  ) async {
+    int currentActiveCount, {
+    bool hasPickedUpOrder = false,
+  }) async {
     final messenger = ScaffoldMessenger.of(context);
+    if (hasPickedUpOrder) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Complete your current delivery before accepting new orders!'),
+          backgroundColor: AppColors.accentOrange,
+        ),
+      );
+      return;
+    }
     if (currentActiveCount >= 2) {
       messenger.showSnackBar(
         const SnackBar(content: Text('Max 2 active orders allowed at a time!'), backgroundColor: AppColors.accentOrange),
@@ -430,8 +440,18 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
       for (final ed in activeSnap.docs) {
         if (ed.id == docId) continue;
         final edData = ed.data();
-        final es = (edData['orderStatus'] ?? edData['status'] ?? '').toString().toLowerCase();
+        final esRaw = (edData['orderStatus'] ?? edData['status'] ?? '').toString();
+        final es = esRaw.toLowerCase().replaceAll(' ', '_');
         if (es == 'delivered' || es == 'completed' || es == 'cancelled' || es == 'rejected') continue;
+        if (_isPickedUpStatus(esRaw)) {
+          messenger.showSnackBar(
+            const SnackBar(
+              content: Text('Pickup already completed! Finish current delivery first.'),
+              backgroundColor: AppColors.accentOrange,
+            ),
+          );
+          return;
+        }
         final exStore = _extractPoint(edData['storeLocation'] ?? edData['merchantLocation'], const LatLng(14.4485, 79.9890));
         final exCust = _extractPoint(edData['customerLocation'] ?? edData['deliveryLocation'], const LatLng(14.4328, 79.9772));
         final distEx = _haversineKm(exStore, exCust);
@@ -998,6 +1018,36 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
     }
 
     await FirebaseFirestore.instance.collection('orders').doc(docId).update(payload);
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid != null && uid.isNotEmpty) {
+      try {
+        if (_isPickedUpStatus(nextStatus)) {
+          await FirebaseFirestore.instance.collection('deliveryPartners').doc(uid).update({
+            'isOutForDelivery': true,
+            'acceptingBatch': false,
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+        } else if (nextStatus == 'Delivered') {
+          final remSnap = await FirebaseFirestore.instance
+              .collection('orders')
+              .where('deliveryPartnerId', isEqualTo: uid)
+              .get();
+          final bool stillDelivering = remSnap.docs.any((d) {
+            if (d.id == docId) return false;
+            final m = d.data();
+            final s = (m['orderStatus'] ?? m['status'] ?? '').toString();
+            final sl = s.toLowerCase();
+            if (sl == 'delivered' || sl == 'completed' || sl == 'cancelled' || sl == 'rejected') return false;
+            return _isPickedUpStatus(s);
+          });
+          await FirebaseFirestore.instance.collection('deliveryPartners').doc(uid).update({
+            'isOutForDelivery': stillDelivering,
+            'acceptingBatch': !stillDelivering,
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+        }
+      } catch (_) {}
+    }
     messenger.showSnackBar(
       SnackBar(content: Text('✅ Order #$docId → $nextStatus'), backgroundColor: AppColors.primaryEmerald),
     );
@@ -1179,6 +1229,11 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
           final s = (data['orderStatus'] ?? data['status'] ?? '').toString().toLowerCase();
           return pid == uid && s != 'delivered' && s != 'completed' && s != 'cancelled' && s != 'rejected';
         }).toList();
+
+        final bool hasPickedUpOrder = myActiveOrders.any((d) {
+          final m = d.data() as Map<String, dynamic>;
+          return _isPickedUpStatus((m['orderStatus'] ?? m['status'] ?? '').toString());
+        });
 
         final bool allBatchPickedUp = myActiveOrders.isNotEmpty &&
             myActiveOrders.every((d) {
@@ -2539,14 +2594,18 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                         width: double.infinity,
                         child: ElevatedButton(
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: widget.showAvailablePool ? AppColors.accentIndigo : (nextStatus == 'REACHED_PICKUP' ? const Color(0xFFEA580C) : AppColors.primaryEmerald),
+                            backgroundColor: widget.showAvailablePool
+                                ? (hasPickedUpOrder || myActiveOrders.length >= 2 ? Colors.grey.shade400 : AppColors.accentIndigo)
+                                : (nextStatus == 'REACHED_PICKUP' ? const Color(0xFFEA580C) : AppColors.primaryEmerald),
                             foregroundColor: Colors.white,
                             padding: const EdgeInsets.symmetric(vertical: 12),
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                           ),
-                          onPressed: () {
+                          onPressed: (widget.showAvailablePool && (hasPickedUpOrder || myActiveOrders.length >= 2))
+                              ? null
+                              : () {
                             if (widget.showAvailablePool) {
-                              _acceptPoolOrder(context, doc.id, data, myActiveOrders.length);
+                              _acceptPoolOrder(context, doc.id, data, myActiveOrders.length, hasPickedUpOrder: hasPickedUpOrder);
                             } else if (nextStatus == 'REACHED_PICKUP') {
                               _handleReachedPickupLocation(context, doc.id, storeName, storeLatLng, riderLatLng);
                             } else if (nextStatus == 'PICKUP_COMPLETED') {

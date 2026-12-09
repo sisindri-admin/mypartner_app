@@ -897,13 +897,15 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                   if (!orderSnap.hasData) return const SizedBox.shrink();
                   int myNewCount = 0;
                   int poolCount = 0;
+                  bool hasPickedUpOrder = false;
                   final List<Map<String, dynamic>> pendingAlerts = [];
+                  final List<Map<String, dynamic>> pendingPoolAlerts = [];
                   final List<Map<String, dynamic>> activeAssignedList = [];
 
                   for (final d in orderSnap.data!.docs) {
                     final od = d.data() as Map<String, dynamic>;
                     final pid = (od['deliveryPartnerId'] ?? od['driverId'] ?? '').toString().trim();
-                    final s = (od['orderStatus'] ?? od['status'] ?? '').toString().toLowerCase();
+                    final s = (od['orderStatus'] ?? od['status'] ?? '').toString().toLowerCase().replaceAll(' ', '_');
                     if (s == 'delivered' || s == 'completed' || s == 'cancelled' || s == 'rejected') continue;
 
                     final List rejectedList = (od['rejectedByRiders'] is List) ? od['rejectedByRiders'] as List : const [];
@@ -911,14 +913,17 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
 
                     if (pid == user.uid) {
                       myNewCount++;
+                      final bool isPickedUp = s == 'picked_up' || s == 'out_for_delivery' || s == 'customer_location_reached';
+                      if (isPickedUp) hasPickedUpOrder = true;
                       activeAssignedList.add({
                         'docId': d.id,
                         'displayOrderId': (od['orderId'] ?? d.id).toString(),
                         'storeName': (od['storeName'] ?? 'Store').toString(),
                         'isPool': false,
+                        'isPickedUp': isPickedUp,
                         'data': od,
                       });
-                      if (_initialLoadDone && !_knownAssignedIds.contains(d.id) && !alreadyRejected && isOnline && pendingAlerts.length < 2) {
+                      if (_initialLoadDone && !_knownAssignedIds.contains(d.id) && !alreadyRejected && isOnline && !isPickedUp && pendingAlerts.length < 2) {
                         pendingAlerts.add({
                           'docId': d.id,
                           'displayOrderId': (od['orderId'] ?? d.id).toString(),
@@ -930,8 +935,8 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                       _knownAssignedIds.add(d.id);
                     } else if (pid.isEmpty) {
                       poolCount++;
-                      if (_initialLoadDone && !_knownPoolIds.contains(d.id) && !alreadyRejected && isOnline && myNewCount < 2 && pendingAlerts.length < 2) {
-                        pendingAlerts.add({
+                      if (_initialLoadDone && !_knownPoolIds.contains(d.id) && !alreadyRejected && isOnline && pendingPoolAlerts.length < 2) {
+                        pendingPoolAlerts.add({
                           'docId': d.id,
                           'displayOrderId': (od['orderId'] ?? d.id).toString(),
                           'storeName': (od['storeName'] ?? 'Store').toString(),
@@ -942,6 +947,12 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                       _knownPoolIds.add(d.id);
                     }
                   }
+                  if (!hasPickedUpOrder && myNewCount < 2 && pendingPoolAlerts.isNotEmpty) {
+                    for (final pa in pendingPoolAlerts) {
+                      if (pendingAlerts.length >= 2) break;
+                      pendingAlerts.add(pa);
+                    }
+                  }
                   _initialLoadDone = true;
                   _hasActiveTrip = myNewCount > 0;
 
@@ -949,7 +960,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                     final List<Map<String, dynamic>> alertOrders = [...pendingAlerts];
                     if (alertOrders.length == 1 && activeAssignedList.length == 1) {
                       final ex = activeAssignedList.first;
-                      if (ex['docId'] != alertOrders.first['docId']) {
+                      if (ex['docId'] != alertOrders.first['docId'] && ex['isPickedUp'] != true) {
                         alertOrders.insert(0, ex);
                       }
                     }
