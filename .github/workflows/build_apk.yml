@@ -29,20 +29,8 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Configure Gradle Plugin Repositories
-        run: |
-          mkdir -p ~/.gradle/init.d
-          cat << 'GRADLE' > ~/.gradle/init.d/repos.gradle
-          beforeSettings { settings ->
-              settings.pluginManagement {
-                  repositories {
-                      mavenCentral()
-                      google()
-                      gradlePluginPortal()
-                  }
-              }
-          }
-          GRADLE
+      - name: Clean Legacy Gradle Init Scripts
+        run: rm -f ~/.gradle/init.d/repos.gradle
 
       - name: Get dependencies
         run: flutter pub get
