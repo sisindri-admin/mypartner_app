@@ -31,6 +31,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
   bool _initialLoadDone = false;
   bool _alertDialogOpen = false;
   bool _hasActiveTrip = false;
+  final ValueNotifier<bool> _hasActiveTripNotifier = ValueNotifier(false);
   DateTime? _lastGpsSyncAt;
   final ValueNotifier<List<Map<String, dynamic>>> _alertOrdersNotifier = ValueNotifier([]);
   Stream<DocumentSnapshot>? _partnerStream;
@@ -71,6 +72,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
   void dispose() {
     _gpsTimer?.cancel();
     _alertOrdersNotifier.dispose();
+    _hasActiveTripNotifier.dispose();
     OrderSoundService.stopAlert();
     super.dispose();
   }
@@ -857,6 +859,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
             partnerData: pData,
             onRefreshSync: _handlePullRefresh,
             onOrderAccepted: (id) => _knownAssignedIds.add(id),
+            onBackToHome: () => setState(() => _currentIndex = 1),
           ),
           PartnerOrdersScreen(
             key: PageStorageKey('pool_orders_$_syncEpoch'),
@@ -874,9 +877,15 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
 
         final String initial = partnerName.trim().isNotEmpty ? partnerName.trim()[0].toUpperCase() : 'P';
 
-        return Scaffold(
-          backgroundColor: AppColors.bgLight,
-          appBar: AppBar(
+        return ValueListenableBuilder<bool>(
+          valueListenable: _hasActiveTripNotifier,
+          builder: (ctx, hasTrip, _) {
+            final bool fullScreenTrip = hasTrip && _currentIndex == 0;
+            return Scaffold(
+              backgroundColor: fullScreenTrip ? Colors.white : AppColors.bgLight,
+              appBar: fullScreenTrip
+                  ? null
+                  : AppBar(
             backgroundColor: AppColors.primaryDark,
             foregroundColor: Colors.white,
             elevation: 0,
@@ -991,7 +1000,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
           ),
           body: Column(
             children: [
-              _buildLiveSurgeBanner(),
+              if (!fullScreenTrip) _buildLiveSurgeBanner(),
               Expanded(child: IndexedStack(index: _currentIndex, children: pages)),
               StreamBuilder<QuerySnapshot>(
                 stream: _ordersStream,
@@ -1057,6 +1066,14 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                   }
                   _initialLoadDone = true;
                   _hasActiveTrip = myNewCount > 0;
+                  if (_hasActiveTripNotifier.value != _hasActiveTrip) {
+                    final nextVal = _hasActiveTrip;
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted && _hasActiveTripNotifier.value != nextVal) {
+                        _hasActiveTripNotifier.value = nextVal;
+                      }
+                    });
+                  }
 
                   if (pendingAlerts.isNotEmpty) {
                     final List<Map<String, dynamic>> alertOrders = [...pendingAlerts];
@@ -1260,37 +1277,41 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
               ),
             ],
           ),
-          bottomNavigationBar: Container(
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              border: Border(top: BorderSide(color: AppColors.borderSubtle, width: 1)),
-            ),
-            child: BottomNavigationBar(
-              currentIndex: _currentIndex,
-              onTap: (i) => setState(() => _currentIndex = i),
-              selectedItemColor: AppColors.primaryEmerald,
-              unselectedItemColor: AppColors.textMuted,
-              selectedLabelStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 11.5),
-              unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 11),
-              backgroundColor: Colors.white,
-              elevation: 0,
-              type: BottomNavigationBarType.fixed,
-              items: const [
-                BottomNavigationBarItem(
-                  icon: Icon(Icons.two_wheeler_rounded),
-                  label: 'Active Trips',
+          bottomNavigationBar: fullScreenTrip
+              ? null
+              : Container(
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    border: Border(top: BorderSide(color: AppColors.borderSubtle, width: 1)),
+                  ),
+                  child: BottomNavigationBar(
+                    currentIndex: _currentIndex,
+                    onTap: (i) => setState(() => _currentIndex = i),
+                    selectedItemColor: AppColors.primaryEmerald,
+                    unselectedItemColor: AppColors.textMuted,
+                    selectedLabelStyle: const TextStyle(fontWeight: FontWeight.w800, fontSize: 11.5),
+                    unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 11),
+                    backgroundColor: Colors.white,
+                    elevation: 0,
+                    type: BottomNavigationBarType.fixed,
+                    items: const [
+                      BottomNavigationBarItem(
+                        icon: Icon(Icons.two_wheeler_rounded),
+                        label: 'Active Trips',
+                      ),
+                      BottomNavigationBarItem(
+                        icon: Icon(Icons.explore_rounded),
+                        label: 'Order Pool',
+                      ),
+                      BottomNavigationBarItem(
+                        icon: Icon(Icons.account_balance_wallet_rounded),
+                        label: 'Earnings & COD',
+                      ),
+                    ],
+                  ),
                 ),
-                BottomNavigationBarItem(
-                  icon: Icon(Icons.explore_rounded),
-                  label: 'Order Pool',
-                ),
-                BottomNavigationBarItem(
-                  icon: Icon(Icons.account_balance_wallet_rounded),
-                  label: 'Earnings & COD',
-                ),
-              ],
-            ),
-          ),
+            );
+          },
         );
       },
     );

@@ -15,6 +15,7 @@ class PartnerOrdersScreen extends StatefulWidget {
   final Map<String, dynamic> partnerData;
   final Future<void> Function() onRefreshSync;
   final void Function(String docId)? onOrderAccepted;
+  final VoidCallback? onBackToHome;
 
   const PartnerOrdersScreen({
     super.key,
@@ -22,6 +23,7 @@ class PartnerOrdersScreen extends StatefulWidget {
     required this.partnerData,
     required this.onRefreshSync,
     this.onOrderAccepted,
+    this.onBackToHome,
   });
 
   @override
@@ -571,6 +573,7 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
       );
     }
     LatLng current = fallbackRider;
+    final sw = Stopwatch()..start();
     try {
       final perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.always || perm == LocationPermission.whileInUse) {
@@ -580,6 +583,10 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
         current = LatLng(pos.latitude, pos.longitude);
       }
     } catch (_) {} finally {
+      final remMs = 250 - sw.elapsedMilliseconds;
+      if (remMs > 0) {
+        await Future.delayed(Duration(milliseconds: remMs));
+      }
       if (overlayOpen && context != null && context.mounted) {
         Navigator.of(context, rootNavigator: true).pop();
       }
@@ -668,6 +675,61 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
     LatLng storeLatLng,
     LatLng riderLatLng,
   ) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        contentPadding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Are you sure you are arriving at store?',
+              style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, color: AppColors.primaryDark, height: 1.3),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Store: $storeName',
+              style: const TextStyle(fontSize: 12, color: AppColors.textMuted, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Expanded(
+                  child: TextButton(
+                    style: TextButton.styleFrom(
+                      backgroundColor: const Color(0xFFFFF1EB),
+                      foregroundColor: const Color(0xFFEA580C),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('Cancel', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFFEA580C),
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: const Text('OK', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+
     final distMeters = await _getLiveDistanceMeters(
       storeLatLng,
       riderLatLng,
@@ -703,62 +765,7 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
       );
       return;
     }
-    final bool? confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        contentPadding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Are you sure you arrived at the pickup location ?',
-              style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, color: AppColors.primaryDark, height: 1.3),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              '📍 Live GPS verified (${distMeters.round()}m from $storeName)',
-              style: const TextStyle(fontSize: 11.5, color: AppColors.primaryEmerald, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 18),
-            Row(
-              children: [
-                Expanded(
-                  child: TextButton(
-                    style: TextButton.styleFrom(
-                      backgroundColor: const Color(0xFFFFF1EB),
-                      foregroundColor: const Color(0xFFEA580C),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    ),
-                    onPressed: () => Navigator.pop(ctx, false),
-                    child: const Text('No', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFFEA580C),
-                      foregroundColor: Colors.white,
-                      elevation: 0,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                    ),
-                    onPressed: () => Navigator.pop(ctx, true),
-                    child: const Text('Yes', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-    if (confirmed == true && context.mounted) {
-      await _advanceStatus(context, docId, 'Reached Store', 'Delivery Partner reached $storeName');
-    }
+    await _advanceStatus(context, docId, 'Reached Store', 'Delivery Partner reached $storeName');
   }
 
   Future<void> _confirmPickupCompleted(
@@ -917,6 +924,56 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
     required int deliveryOrderNum,
     required int batchTotal,
   }) async {
+    final bool? askArrive = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        contentPadding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Are you sure you are arriving at customer location?',
+              style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, color: AppColors.primaryDark, height: 1.3),
+            ),
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Expanded(
+                  child: TextButton(
+                    style: TextButton.styleFrom(
+                      backgroundColor: const Color(0xFFF1F5F9),
+                      foregroundColor: AppColors.primaryDark,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('Cancel', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primaryEmerald,
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: const Text('OK', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    if (askArrive != true || !context.mounted) return;
+
     final distMeters = await _getLiveDistanceMeters(
       customerLatLng,
       riderLatLng,
@@ -1750,88 +1807,122 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
           // Distinct stage theme colors so each milestone feels visually distinct
           final Color stageColor;
           final Color stageBg;
-          final String stageLabel;
           if (sLower == 'customer_location_reached') {
             stageColor = const Color(0xFF047857);
             stageBg = const Color(0xFFD1FAE5);
-            stageLabel = 'AT CUSTOMER LOCATION';
           } else if (isOutForDeliveryOrLater) {
             stageColor = AppColors.primaryEmerald;
             stageBg = const Color(0xFFECFDF5);
-            stageLabel = 'OUT FOR DELIVERY';
           } else if (sLower == 'reached_store') {
             stageColor = const Color(0xFF4F46E5);
             stageBg = const Color(0xFFEEF2FF);
-            stageLabel = 'AT PICKUP STORE';
           } else {
             stageColor = const Color(0xFFEA580C);
             stageBg = const Color(0xFFFFF7ED);
-            stageLabel = 'HEADING TO PICKUP';
           }
 
           return Container(
             color: Colors.white,
-            child: Column(
-              children: [
-                // Clean Top Bar: 3-line Menu (Task List) on Left, SOS & Help on Right
-                Container(
-                  color: stageBg.withAlpha(110),
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      IconButton(
-                        tooltip: 'Task List',
-                        onPressed: () => _showTaskListSheet(context, myActiveOrders),
-                        icon: const Icon(Icons.menu_rounded, size: 26, color: AppColors.primaryDark),
-                        style: IconButton.styleFrom(
-                          backgroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: stageBg,
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(color: stageColor.withAlpha(80)),
-                        ),
-                        child: Text(
-                          stageLabel,
-                          style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: stageColor, letterSpacing: 0.4),
-                        ),
-                      ),
-                      Row(
-                        children: [
-                          TextButton.icon(
-                            style: TextButton.styleFrom(
-                              backgroundColor: const Color(0xFFFEF2F2),
-                              foregroundColor: AppColors.accentRed,
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+            child: SafeArea(
+              bottom: false,
+              child: Column(
+                children: [
+                  // Ultra-Clean Top Bar: Back Arrow + 3-line Menu on Left, Floating Hover SOS & Help on Right
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: [
+                            if (widget.onBackToHome != null) ...[
+                              Container(
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: AppColors.borderSubtle),
+                                  boxShadow: [
+                                    BoxShadow(color: Colors.black.withAlpha(14), blurRadius: 8, offset: const Offset(0, 2)),
+                                  ],
+                                ),
+                                child: IconButton(
+                                  tooltip: 'Back to Home',
+                                  onPressed: widget.onBackToHome,
+                                  icon: const Icon(Icons.arrow_back_rounded, size: 22, color: AppColors.primaryDark),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                            ],
+                            Container(
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: AppColors.borderSubtle),
+                                boxShadow: [
+                                  BoxShadow(color: Colors.black.withAlpha(14), blurRadius: 8, offset: const Offset(0, 2)),
+                                ],
+                              ),
+                              child: IconButton(
+                                tooltip: 'Task List',
+                                onPressed: () => _showTaskListSheet(context, myActiveOrders),
+                                icon: const Icon(Icons.menu_rounded, size: 24, color: AppColors.primaryDark),
+                              ),
                             ),
-                            onPressed: () => _showSosDialog(context),
-                            icon: const Icon(Icons.emergency_rounded, size: 16),
-                            label: const Text('SOS', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 11.5)),
-                          ),
-                          const SizedBox(width: 6),
-                          TextButton.icon(
-                            style: TextButton.styleFrom(
-                              backgroundColor: Colors.white,
-                              foregroundColor: AppColors.primaryDark,
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                          ],
+                        ),
+                        Row(
+                          children: [
+                            Container(
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFEF2F2),
+                                borderRadius: BorderRadius.circular(22),
+                                border: Border.all(color: AppColors.accentRed.withAlpha(70)),
+                                boxShadow: [
+                                  BoxShadow(color: AppColors.accentRed.withAlpha(24), blurRadius: 10, offset: const Offset(0, 3)),
+                                ],
+                              ),
+                              child: TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  foregroundColor: AppColors.accentRed,
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+                                ),
+                                onPressed: () => _showSosDialog(context),
+                                icon: const Icon(Icons.emergency_rounded, size: 16),
+                                label: const Text('SOS', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12)),
+                              ),
                             ),
-                            onPressed: () => _showReportIssueDialog(context, doc.id),
-                            icon: const Icon(Icons.headset_mic_rounded, size: 16),
-                            label: const Text('Help', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11.5)),
-                          ),
-                        ],
-                      ),
-                    ],
+                            const SizedBox(width: 8),
+                            Container(
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(22),
+                                border: Border.all(color: AppColors.borderSubtle),
+                                boxShadow: [
+                                  BoxShadow(color: Colors.black.withAlpha(18), blurRadius: 10, offset: const Offset(0, 3)),
+                                ],
+                              ),
+                              child: TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  foregroundColor: AppColors.primaryDark,
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+                                ),
+                                onPressed: () => _showReportIssueDialog(context, doc.id),
+                                icon: const Icon(Icons.headset_mic_rounded, size: 16),
+                                label: const Text('Help', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                Container(height: 2, color: stageColor.withAlpha(140)),
+                  Container(height: 2, color: stageColor.withAlpha(110)),
                 Expanded(
                   child: RefreshIndicator(
                     color: stageColor,
@@ -1915,12 +2006,27 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                                     ],
                                     const Text(
                                       'PICKUP ADDRESS',
-                                      style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.textMuted, letterSpacing: 0.6),
+                                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppColors.textMuted, letterSpacing: 0.7),
                                     ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      storeName,
-                                      style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: AppColors.primaryDark),
+                                    const SizedBox(height: 6),
+                                    Row(
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.all(7),
+                                          decoration: BoxDecoration(
+                                            color: stageBg,
+                                            borderRadius: BorderRadius.circular(10),
+                                          ),
+                                          child: Icon(Icons.inventory_2_rounded, size: 20, color: stageColor),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            storeName,
+                                            style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w900, color: AppColors.primaryDark),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                     const SizedBox(height: 5),
                                     Text(
@@ -2227,7 +2333,8 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                       ),
                     ),
                   ),
-              ],
+                ],
+              ),
             ),
           );
         }
