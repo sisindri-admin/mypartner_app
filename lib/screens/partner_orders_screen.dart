@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -39,6 +40,7 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
   final Set<String> _storeFetching = {};
   int _todayTrips = 0;
   double _todayPay = 0;
+  Timer? _onlineTickTimer;
 
   void _ensureStoreLoaded(String merchantId) {
     if (merchantId.isEmpty || _storeAddressCache.containsKey(merchantId) || _storeFetching.contains(merchantId)) return;
@@ -104,6 +106,35 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
         ])
         .snapshots();
     _loadTodayStats();
+    _onlineTickTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted && !widget.showAvailablePool && widget.partnerData['isOnline'] == true) {
+        setState(() {});
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _onlineTickTimer?.cancel();
+    super.dispose();
+  }
+
+  String _formatTodayOnlineTime(Map<String, dynamic> pData) {
+    final now = DateTime.now();
+    final todayKey = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final savedDate = (pData['onlineStatsDate'] ?? '').toString();
+    int totalSecs = (savedDate == todayKey) ? ParseUtils.toInt(pData['todayOnlineSeconds'], 0) : 0;
+    if (pData['isOnline'] == true && pData['onlineSessionStartedAt'] is Timestamp) {
+      final startedAt = (pData['onlineSessionStartedAt'] as Timestamp).toDate();
+      final todayStart = DateTime(now.year, now.month, now.day);
+      final effectiveStart = startedAt.isBefore(todayStart) ? todayStart : startedAt;
+      totalSecs += now.difference(effectiveStart).inSeconds.clamp(0, 86400);
+    }
+    final int mins = totalSecs ~/ 60;
+    final int h = mins ~/ 60;
+    final int m = mins % 60;
+    if (h > 0) return '${h}h ${m}m';
+    return '${m}m';
   }
 
   Future<void> _loadTodayStats() async {
@@ -125,7 +156,12 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
         final dynamic ts = m['deliveredAt'] ?? m['updatedAt'] ?? m['createdAt'];
         if (ts is Timestamp && !ts.toDate().isBefore(todayStart)) {
           trips++;
-          pay += ParseUtils.toDouble(m['riderPayout'] ?? m['deliveryFee'], 35.0);
+          final double explicitTotal = ParseUtils.toDouble(m['totalRiderPayout'], 0.0);
+          pay += explicitTotal > 0
+              ? explicitTotal
+              : (ParseUtils.toDouble(m['riderPayout'] ?? m['deliveryFee'], 35.0) +
+                  ParseUtils.toDouble(m['distancePay'], 0.0) +
+                  ParseUtils.toDouble(m['surgeBonus'] ?? m['surgeFee'], 0.0));
         }
       }
       if (mounted) {
@@ -1116,10 +1152,8 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
     required bool isMultiAllDone,
     required String batchWithOrderId,
   }) async {
-    double basePay = currentOrderPayout;
-    double distanceKm = 0.0;
     double perKmRate = 8.0;
-    double surgeBonus = 0.0;
+    double globalSurge = 0.0;
 
     try {
       final pricingDoc = await FirebaseFirestore.instance.collection('app_settings').doc('pricing').get();
@@ -1127,52 +1161,61 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
         final pd = pricingDoc.data() ?? {};
         perKmRate = ParseUtils.toDouble(pd['riderPerKmRate'], 8.0);
         if (pd['isSurgeActive'] == true) {
-          surgeBonus = ParseUtils.toDouble(pd['surgeFee'], 0.0);
+          globalSurge = ParseUtils.toDouble(pd['surgeFee'], 0.0);
         }
       }
     } catch (_) {}
 
-    Future<double> resolveOrderKm(String id) async {
-      final snap = await FirebaseFirestore.instance.collection('orders').doc(id).get();
-      if (!snap.exists) return 0.0;
-      final d = snap.data() ?? {};
-      final double tracked = ParseUtils.toDouble(d['traveledKm'], 0.0);
-      final sPt = _resolveStorePoint(d);
-      final cPt = _resolveCustomerPoint(d);
-      final double estRoadKm = _haversineKm(sPt, cPt) * 1.25;
-      final double chosen = tracked >= 0.25 ? tracked : estRoadKm;
-      if (surgeBonus <= 0) {
-        final orderSurge = ParseUtils.toDouble(d['surgeFee'] ?? d['surgeBonus'], 0.0);
-        if (orderSurge > 0) surgeBonus += orderSurge;
-      }
-      return chosen;
+    Future<Map<String, double>> processSingleOrder(String id, {double? fallbackBase}) async {
+      double base = fallbackBase ?? 35.0;
+      double km = 0.0;
+      double surge = globalSurge;
+      try {
+        final snap = await FirebaseFirestore.instance.collection('orders').doc(id).get();
+        if (snap.exists) {
+          final d = snap.data() ?? {};
+          base = fallbackBase ?? ParseUtils.toDouble(d['riderPayout'] ?? d['deliveryFee'], 35.0);
+          final double tracked = ParseUtils.toDouble(d['traveledKm'], 0.0);
+          final sPt = _resolveStorePoint(d);
+          final cPt = _resolveCustomerPoint(d);
+          final double estRoadKm = _haversineKm(sPt, cPt) * 1.25;
+          km = tracked >= 0.25 ? tracked : estRoadKm;
+          if (surge <= 0) {
+            surge = ParseUtils.toDouble(d['surgeFee'] ?? d['surgeBonus'], 0.0);
+          }
+          final double distPay = (km * perKmRate).roundToDouble();
+          final double total = base + distPay + surge;
+          await FirebaseFirestore.instance.collection('orders').doc(id).update({
+            'actualDistanceKm': double.parse(km.toStringAsFixed(2)),
+            'riderPerKmRate': perKmRate,
+            'distancePay': distPay,
+            'surgeBonus': surge,
+            'totalRiderPayout': total,
+          });
+          return {'base': base, 'km': km, 'distPay': distPay, 'surge': surge, 'total': total};
+        }
+      } catch (_) {}
+      final double distPay = (km * perKmRate).roundToDouble();
+      return {'base': base, 'km': km, 'distPay': distPay, 'surge': surge, 'total': base + distPay + surge};
     }
 
-    try {
-      distanceKm += await resolveOrderKm(docId);
-      if (isMultiAllDone && batchWithOrderId.isNotEmpty) {
-        final partnerSnap = await FirebaseFirestore.instance.collection('orders').doc(batchWithOrderId).get();
-        if (partnerSnap.exists) {
-          final pd = partnerSnap.data() ?? {};
-          basePay += ParseUtils.toDouble(pd['riderPayout'] ?? pd['deliveryFee'], 35.0);
-        }
-        distanceKm += await resolveOrderKm(batchWithOrderId);
-        if (surgeBonus > 0) surgeBonus = surgeBonus * 2;
-      }
-    } catch (_) {}
+    final first = await processSingleOrder(docId, fallbackBase: currentOrderPayout);
+    double basePay = first['base'] ?? currentOrderPayout;
+    double distanceKm = first['km'] ?? 0.0;
+    double distancePay = first['distPay'] ?? 0.0;
+    double surgeBonus = first['surge'] ?? 0.0;
+    double totalEarned = first['total'] ?? currentOrderPayout;
 
-    final double distancePay = (distanceKm * perKmRate).roundToDouble();
-    final double totalEarned = basePay + distancePay + surgeBonus;
+    if (isMultiAllDone && batchWithOrderId.isNotEmpty) {
+      final second = await processSingleOrder(batchWithOrderId);
+      basePay += second['base'] ?? 0.0;
+      distanceKm += second['km'] ?? 0.0;
+      distancePay += second['distPay'] ?? 0.0;
+      surgeBonus += second['surge'] ?? 0.0;
+      totalEarned += second['total'] ?? 0.0;
+    }
 
-    try {
-      await FirebaseFirestore.instance.collection('orders').doc(docId).update({
-        'actualDistanceKm': double.parse(distanceKm.toStringAsFixed(2)),
-        'riderPerKmRate': perKmRate,
-        'distancePay': distancePay,
-        'surgeBonus': surgeBonus,
-        'totalRiderPayout': totalEarned,
-      });
-    } catch (_) {}
+    await _loadTodayStats();
 
     return {
       'basePay': basePay,
@@ -1508,9 +1551,9 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('TODAY PAY', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AppColors.textMuted, letterSpacing: 0.4)),
+                      const Text('TODAY PAY', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: AppColors.textMuted, letterSpacing: 0.3)),
                       const SizedBox(height: 2),
-                      Text('₹${_todayPay.toStringAsFixed(0)}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: AppColors.primaryEmerald)),
+                      Text('₹${_todayPay.toStringAsFixed(0)}', style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900, color: AppColors.primaryEmerald)),
                     ],
                   ),
                 ),
@@ -1518,9 +1561,26 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                 Expanded(
                   child: Column(
                     children: [
-                      const Text('DELIVERED', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AppColors.textMuted, letterSpacing: 0.4)),
+                      const Text('ONLINE TIME', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: AppColors.textMuted, letterSpacing: 0.3)),
                       const SizedBox(height: 2),
-                      Text('$_todayTrips Trips', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: AppColors.primaryDark)),
+                      Text(
+                        _formatTodayOnlineTime(widget.partnerData),
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w900,
+                          color: isOnline ? AppColors.primaryEmerald : AppColors.textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(width: 1, height: 28, color: AppColors.borderSubtle),
+                Expanded(
+                  child: Column(
+                    children: [
+                      const Text('DELIVERED', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: AppColors.textMuted, letterSpacing: 0.3)),
+                      const SizedBox(height: 2),
+                      Text('$_todayTrips Trips', style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w900, color: AppColors.primaryDark)),
                     ],
                   ),
                 ),
@@ -1531,11 +1591,11 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                     children: [
                       Text(
                         widget.showAvailablePool ? 'POOL' : 'ACTIVE',
-                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AppColors.textMuted, letterSpacing: 0.4),
+                        style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: AppColors.textMuted, letterSpacing: 0.3),
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '${list.length} ${list.length == 1 ? 'Order' : 'Orders'}',
+                        '${list.length}',
                         style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w900,

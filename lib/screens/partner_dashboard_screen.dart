@@ -168,14 +168,81 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
     );
   }
 
-  Future<void> _toggleOnline(bool newVal) async {
+  Future<void> _toggleOnline(bool newVal, {Map<String, dynamic>? currentPartnerData}) async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;
-    await FirebaseFirestore.instance.collection('delivery_partners').doc(user.uid).set({
-      'isOnline': newVal,
-      'updatedAt': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
-    if (newVal) _pushCurrentLocation();
+
+    if (!newVal) {
+      final bool? confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          title: const Row(
+            children: [
+              Icon(Icons.bedtime_rounded, color: AppColors.accentOrange),
+              SizedBox(width: 8),
+              Text('Go Offline?', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17)),
+            ],
+          ),
+          content: Text(
+            _hasActiveTrip
+                ? 'You currently have an active delivery! Going offline will pause new order alerts until you go back online.'
+                : 'Are you sure you want to go offline? You will stop receiving new delivery orders.',
+            style: const TextStyle(fontSize: 13.5, height: 1.4),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Stay Online', style: TextStyle(fontWeight: FontWeight.w800)),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.accentRed,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Go Offline', style: TextStyle(fontWeight: FontWeight.w900)),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
+
+    final now = DateTime.now();
+    final todayKey = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final savedDate = (currentPartnerData?['onlineStatsDate'] ?? '').toString();
+    final int baseSecs = (savedDate == todayKey)
+        ? ParseUtils.toInt(currentPartnerData?['todayOnlineSeconds'], 0)
+        : 0;
+
+    if (newVal) {
+      await FirebaseFirestore.instance.collection('delivery_partners').doc(user.uid).set({
+        'isOnline': true,
+        'onlineStatsDate': todayKey,
+        'todayOnlineSeconds': baseSecs,
+        'onlineSessionStartedAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      _pushCurrentLocation();
+    } else {
+      int addedSecs = 0;
+      final dynamic ts = currentPartnerData?['onlineSessionStartedAt'];
+      if (ts is Timestamp) {
+        final startedAt = ts.toDate();
+        final todayStart = DateTime(now.year, now.month, now.day);
+        final effectiveStart = startedAt.isBefore(todayStart) ? todayStart : startedAt;
+        addedSecs = now.difference(effectiveStart).inSeconds.clamp(0, 86400);
+      }
+      await FirebaseFirestore.instance.collection('delivery_partners').doc(user.uid).set({
+        'isOnline': false,
+        'onlineStatsDate': todayKey,
+        'todayOnlineSeconds': baseSecs + addedSecs,
+        'onlineSessionStartedAt': FieldValue.delete(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    }
   }
 
   LatLng _extractPoint(dynamic val, LatLng fallback) {
@@ -950,7 +1017,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
             ),
             actions: [
               GestureDetector(
-                onTap: () => _toggleOnline(!isOnline),
+                onTap: () => _toggleOnline(!isOnline, currentPartnerData: pData),
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 200),
                   margin: const EdgeInsets.symmetric(vertical: 16),

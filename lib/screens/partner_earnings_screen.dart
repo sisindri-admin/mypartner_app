@@ -62,7 +62,12 @@ class _PartnerEarningsScreenState extends State<PartnerEarningsScreen> {
           deliveredDocs.add(doc);
           totalCount++;
 
-          final double payout = ParseUtils.toDouble(d['riderPayout'], 35.0);
+          final double explicitTotal = ParseUtils.toDouble(d['totalRiderPayout'], 0.0);
+          final double payout = explicitTotal > 0
+              ? explicitTotal
+              : (ParseUtils.toDouble(d['riderPayout'] ?? d['deliveryFee'], 35.0) +
+                  ParseUtils.toDouble(d['distancePay'], 0.0) +
+                  ParseUtils.toDouble(d['surgeBonus'] ?? d['surgeFee'], 0.0));
           final payment = (d['paymentMethod'] ?? 'COD').toString().toUpperCase();
           final bool isCod = !payment.contains('ONLINE') && !payment.contains('UPI');
           final double grandTotal = ParseUtils.toDouble(d['grandTotal'] ?? d['totalAmount']);
