@@ -3,13 +3,9 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// Professional Audio & Vibration Service for Incoming Orders
-/// Features:
-/// 1. Loud alarm audio routing via AudioContext (bypasses silent/media mute on Android)
-/// 2. Direct rootBundle Uint8List streaming via BytesSource (failsafe across all Android versions)
-/// 3. Looping alert ringtone + continuous haptic vibration
-/// 4. Built-in SystemSound alert fallback
-/// 5. 1-Tap speaker test for merchants
+/// Reliable Audio & Vibration Service for Incoming Delivery Orders.
+/// Verifies actual playback state so Android silent MediaPlayer errors always
+/// fall back to BytesSource -> SystemSound.alert + Haptic vibration.
 class OrderSoundService {
   static AudioPlayer? _player;
   static StreamSubscription<void>? _completeSub;
@@ -26,16 +22,16 @@ class OrderSoundService {
 
   static AudioContext _buildAudioContext() {
     return AudioContext(
-      android: AudioContextAndroid(
+      android: const AudioContextAndroid(
         isSpeakerphoneOn: false,
         stayAwake: true,
         contentType: AndroidContentType.sonification,
         usageType: AndroidUsageType.alarm,
-        audioFocus: AndroidAudioFocus.gainTransientMayDuck,
+        audioFocus: AndroidAudioFocus.gainTransient,
       ),
       iOS: AudioContextIOS(
         category: AVAudioSessionCategory.playback,
-        options: {
+        options: const {
           AVAudioSessionOptions.duckOthers,
           AVAudioSessionOptions.defaultToSpeaker,
         },
@@ -43,16 +39,49 @@ class OrderSoundService {
     );
   }
 
-  /// Configure Audio Context for loud alarm stream
-  static Future<void> _configureAudioContext() async {
-    try {
-      await AudioPlayer.global.setAudioContext(_buildAudioContext());
-    } catch (e) {
-      debugPrint('Audio context config error: $e');
-    }
+  /// Attach a single clean completion listener (never leaks duplicates)
+  static void _attachCompleteListener(AudioPlayer player) {
+    _completeSub?.cancel();
+    _completeSub = player.onPlayerComplete.listen((_) async {
+      if (_isPlaying && !_isMuted && !_isStarting) {
+        try {
+          await _playBytesOrAsset(player);
+        } catch (_) {
+          _isPlaying = false;
+          await startLoopingAlert();
+        }
+      }
+    });
   }
 
-  /// Ensure ringtone is actively playing (never interrupts if already playing)
+  static Future<bool> _playBytesOrAsset(AudioPlayer player) async {
+    // Strategy A: BytesSource (preloaded raw MP3 bytes — most reliable on Android 10-15)
+    try {
+      _cachedAudioBytes ??= (await rootBundle.load('assets/sounds/order_ringtone.mp3')).buffer.asUint8List();
+      await player.setReleaseMode(ReleaseMode.loop);
+      await player.setVolume(1.0);
+      await player.play(BytesSource(_cachedAudioBytes!));
+      await Future.delayed(const Duration(milliseconds: 220));
+      if (player.state == PlayerState.playing) return true;
+    } catch (e) {
+      debugPrint('BytesSource playback failed: $e');
+    }
+
+    // Strategy B: AssetSource fallback
+    try {
+      await player.setReleaseMode(ReleaseMode.loop);
+      await player.setVolume(1.0);
+      await player.play(AssetSource('sounds/order_ringtone.mp3'));
+      await Future.delayed(const Duration(milliseconds: 220));
+      if (player.state == PlayerState.playing) return true;
+    } catch (e) {
+      debugPrint('AssetSource playback failed: $e');
+    }
+
+    return false;
+  }
+
+  /// Ensure ringtone is actively playing (never interrupts if already playing when 2nd order arrives)
   static Future<void> ensureLoopingAlert() async {
     if (_isStarting || _isMuted) return;
     if (!_isPlaying || _player == null) {
@@ -62,25 +91,14 @@ class OrderSoundService {
     }
     try {
       final st = _player!.state;
-      // Only restart if actually stopped/completed/disposed (never interrupt playing/buffering when 2nd order arrives)
       if (st == PlayerState.stopped || st == PlayerState.completed || st == PlayerState.disposed) {
         _isPlaying = false;
         await startLoopingAlert();
+      } else if (st == PlayerState.paused) {
+        await _player!.setVolume(1.0);
+        await _player!.resume();
       } else {
         await _player!.setVolume(1.0);
-        _completeSub = _player!.onPlayerComplete.listen((_) async {
-          if (_isPlaying && !_isMuted && !_isStarting) {
-            try {
-              await _player?.resume();
-            } catch (_) {
-              _isPlaying = false;
-              await startLoopingAlert();
-            }
-          }
-        });
-        if (st == PlayerState.paused) {
-          await _player!.resume();
-        }
       }
     } catch (_) {
       _isPlaying = false;
@@ -96,8 +114,6 @@ class OrderSoundService {
     _isMuted = false;
 
     try {
-      await _configureAudioContext();
-
       bool audioStarted = false;
       try {
         await _completeSub?.cancel();
@@ -107,40 +123,40 @@ class OrderSoundService {
           try { await _player!.dispose(); } catch (_) {}
           _player = null;
         }
-        _player = AudioPlayer();
-        await _player!.setAudioContext(_buildAudioContext());
-        await _player!.setReleaseMode(ReleaseMode.loop);
-        await _player!.setVolume(1.0);
-
-        // Strategy A: AssetSource primary
+        final player = AudioPlayer();
+        _player = player;
         try {
-          await _player!.play(AssetSource('sounds/order_ringtone.mp3'));
-          audioStarted = true;
+          await player.setAudioContext(_buildAudioContext());
         } catch (e) {
-          debugPrint('AssetSource playback failed: $e. Falling back to BytesSource.');
+          debugPrint('setAudioContext warning: $e');
         }
-
-        // Strategy B: Fallback to BytesSource via rootBundle
-        if (!audioStarted) {
-          try {
-            _cachedAudioBytes ??= (await rootBundle.load('assets/sounds/order_ringtone.mp3')).buffer.asUint8List();
-            await _player!.play(BytesSource(_cachedAudioBytes!));
-            audioStarted = true;
-          } catch (_) {}
-        }
+        _attachCompleteListener(player);
+        audioStarted = await _playBytesOrAsset(player);
       } catch (e) {
         debugPrint('AudioPlayer setup error: $e');
       }
 
-      // 3. Tactile Haptic Vibration Pulses every 1.2s
+      // Continuous tactile haptic vibration pulse every 1.2s
       _vibrationTimer?.cancel();
       _vibrationTimer = Timer.periodic(const Duration(milliseconds: 1200), (_) {
-        HapticFeedback.heavyImpact();
+        if (_isPlaying && !_isMuted) {
+          HapticFeedback.heavyImpact();
+        }
       });
 
-      // 3b. Watchdog: if Android stops MediaPlayer, cleanly recreate and restart
+      // Fallback system alert sound if MediaPlayer failed silently
+      _systemSoundTimer?.cancel();
+      if (!audioStarted) {
+        _systemSoundTimer = Timer.periodic(const Duration(milliseconds: 1500), (_) {
+          if (_isPlaying && !_isMuted) {
+            SystemSound.play(SystemSoundType.alert);
+          }
+        });
+      }
+
+      // Watchdog: if Android pauses/kills MediaPlayer, restart cleanly
       _watchdogTimer?.cancel();
-      _watchdogTimer = Timer.periodic(const Duration(seconds: 3), (_) async {
+      _watchdogTimer = Timer.periodic(const Duration(seconds: 4), (_) async {
         if (!_isPlaying || _isMuted || _isStarting) return;
         try {
           final st = _player?.state;
@@ -155,20 +171,12 @@ class OrderSoundService {
           await startLoopingAlert();
         }
       });
-
-      // 4. Guaranteed Native System Sound Fallback if AudioPlayer failed
-      if (!audioStarted) {
-        _systemSoundTimer?.cancel();
-        _systemSoundTimer = Timer.periodic(const Duration(milliseconds: 1500), (_) {
-          SystemSound.play(SystemSoundType.alert);
-        });
-      }
     } finally {
       _isStarting = false;
     }
   }
 
-  /// Stop ringtone and cancel all alerts
+  /// Stop ringtone and cancel all timers
   static Future<void> stopAlert() async {
     _isPlaying = false;
     _vibrationTimer?.cancel();
@@ -197,7 +205,7 @@ class OrderSoundService {
     return _isMuted;
   }
 
-  /// Test ringtone for 6 seconds to let merchant verify speaker volume
+  /// Test ringtone for 6 seconds to verify speaker volume
   static Future<void> testRingtone(BuildContext context) async {
     await startLoopingAlert();
 
@@ -213,7 +221,7 @@ class OrderSoundService {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('🔊 Testing Incoming Order Ringtone!', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13)),
+                    Text('Testing Incoming Order Ringtone!', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13)),
                     Text('Playing loud alarm alert. Volume is max.', style: TextStyle(fontSize: 11)),
                   ],
                 ),
@@ -233,7 +241,6 @@ class OrderSoundService {
       );
     }
 
-    // Auto-stop after 6 seconds
     Future.delayed(const Duration(seconds: 6), () {
       stopAlert();
     });

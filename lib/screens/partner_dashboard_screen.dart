@@ -10,6 +10,7 @@ import 'package:latlong2/latlong.dart';
 import '../constants/app_colors.dart';
 import '../utils/parse_utils.dart';
 import '../services/order_sound_service.dart';
+import '../services/notification_service.dart';
 import 'partner_orders_screen.dart';
 import 'partner_earnings_screen.dart';
 import 'partner_profile_screen.dart';
@@ -40,6 +41,9 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
   final ValueNotifier<List<Map<String, dynamic>>> _alertOrdersNotifier = ValueNotifier([]);
   Stream<DocumentSnapshot>? _partnerStream;
   Stream<QuerySnapshot>? _ordersStream;
+  StreamSubscription<DocumentSnapshot>? _partnerBgSub;
+  StreamSubscription<QuerySnapshot>? _ordersBgSub;
+  bool _latestIsOnline = false;
   late final Stream<DocumentSnapshot> _pricingStream;
   String? _streamUid;
 
@@ -48,6 +52,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
     super.initState();
     _pricingStream = FirebaseFirestore.instance.collection('app_settings').doc('pricing').snapshots();
     _initStreams();
+    NotificationService.requestPermissions();
     _startGpsHeartbeat();
   }
 
@@ -69,6 +74,66 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
             'rejected',
           ])
           .snapshots();
+
+      _partnerBgSub?.cancel();
+      _partnerBgSub = _partnerStream!.listen((snap) {
+        final data = snap.exists ? (snap.data() as Map<String, dynamic>? ?? {}) : <String, dynamic>{};
+        _latestIsOnline = data['isOnline'] == true;
+      });
+
+      _ordersBgSub?.cancel();
+      _ordersBgSub = _ordersStream!.listen(_handleBackgroundOrdersSnapshot);
+    }
+  }
+
+  /// Runs immediately on every Firestore update — even when the user is in another app
+  /// or the phone screen is locked (unlike StreamBuilder/addPostFrameCallback).
+  void _handleBackgroundOrdersSnapshot(QuerySnapshot snap) {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+
+    final List<Map<String, dynamic>> bgAlerts = [];
+    for (final d in snap.docs) {
+      final od = d.data() as Map<String, dynamic>;
+      final pid = (od['deliveryPartnerId'] ?? od['driverId'] ?? '').toString().trim();
+      final s = (od['orderStatus'] ?? od['status'] ?? '').toString().toLowerCase().replaceAll(' ', '_');
+      if (s == 'delivered' || s == 'completed' || s == 'cancelled' || s == 'rejected') continue;
+      final List rejectedList = (od['rejectedByRiders'] is List) ? od['rejectedByRiders'] as List : const [];
+      final bool alreadyRejected = _dismissedOrderIds.contains(d.id) || rejectedList.contains(user.uid);
+      final bool isPickedUp = s == 'picked_up' || s == 'out_for_delivery' || s == 'customer_location_reached';
+
+      if (pid == user.uid) {
+        if (_initialLoadDone && !_knownAssignedIds.contains(d.id) && !alreadyRejected && _latestIsOnline && !isPickedUp) {
+          bgAlerts.add({
+            'docId': d.id,
+            'displayOrderId': (od['orderId'] ?? d.id).toString(),
+            'storeName': (od['storeName'] ?? 'Store').toString(),
+            'isPool': false,
+            'data': od,
+          });
+        }
+      } else if (pid.isEmpty) {
+        if (_initialLoadDone && !_knownPoolIds.contains(d.id) && !alreadyRejected && _latestIsOnline) {
+          bgAlerts.add({
+            'docId': d.id,
+            'displayOrderId': (od['orderId'] ?? d.id).toString(),
+            'storeName': (od['storeName'] ?? 'Store').toString(),
+            'isPool': true,
+            'data': od,
+          });
+        }
+      }
+    }
+
+    if (bgAlerts.isNotEmpty) {
+      final first = bgAlerts.first;
+      final storeName = (first['storeName'] ?? 'Store').toString();
+      final countText = bgAlerts.length > 1 ? '${bgAlerts.length} New Orders!' : 'New Order from $storeName';
+      NotificationService.showNewOrderAlert(
+        title: 'Flash2Mart • $countText',
+        body: 'Tap to view & accept delivery order immediately.',
+      );
+      OrderSoundService.ensureLoopingAlert();
     }
   }
 
@@ -538,6 +603,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                 Navigator.pop(rCtx);
 
                 await OrderSoundService.stopAlert();
+                await NotificationService.cancelOrderAlert();
                 final currentAlerts = List<Map<String, dynamic>>.from(_alertOrdersNotifier.value);
                 for (final item in currentAlerts) {
                   _dismissedOrderIds.add(item['docId'].toString());
@@ -588,7 +654,12 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
   }) {
     if (_alertDialogOpen || !mounted || _alertOrdersNotifier.value.isEmpty) return;
     _alertDialogOpen = true;
-    OrderSoundService.startLoopingAlert();
+    OrderSoundService.ensureLoopingAlert();
+    final firstAlert = _alertOrdersNotifier.value.first;
+    NotificationService.showNewOrderAlert(
+      title: 'Flash2Mart • New Order from ${(firstAlert['storeName'] ?? 'Store')}',
+      body: 'Tap to view & accept delivery order immediately.',
+    );
 
     showGeneralDialog(
       context: context,
@@ -883,6 +954,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                               ),
                               onPressed: () async {
                                 await OrderSoundService.stopAlert();
+                await NotificationService.cancelOrderAlert();
                                 final currentAlerts = List<Map<String, dynamic>>.from(_alertOrdersNotifier.value);
                                 for (final item in currentAlerts) {
                                   final docId = item['docId'].toString();
