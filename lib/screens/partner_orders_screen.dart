@@ -1657,164 +1657,326 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
         }
 
         if (list.isEmpty) {
-          return RefreshIndicator(
-            color: AppColors.primaryEmerald,
-            onRefresh: _handleRefresh,
-            child: LayoutBuilder(
-              builder: (context, constraints) => SingleChildScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                  child: Column(
-                    children: [
-                      summaryHeader(),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
-                        child: Container(
-                          width: double.infinity,
-                          constraints: BoxConstraints(minHeight: (constraints.maxHeight - 125).clamp(320.0, 560.0)),
-                          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 28),
+          final bool showSplitPool = !widget.showAvailablePool && availableOrders.isNotEmpty;
+          final Color radarAccent = widget.showAvailablePool ? const Color(0xFF4F46E5) : AppColors.primaryEmerald;
+
+          Widget buildRadarColumn({required bool compact}) {
+            final double size = compact ? 112.0 : 184.0;
+            final double iconCircle = compact ? 44.0 : 66.0;
+            return Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (!compact) ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: isOnline ? radarAccent.withAlpha(18) : const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: isOnline ? radarAccent.withAlpha(90) : AppColors.borderSubtle,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 8,
+                          height: 8,
                           decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: isOnline
-                                  ? [const Color(0xFF0F172A), const Color(0xFF064E3B)]
-                                  : [const Color(0xFF1E293B), const Color(0xFF0F172A)],
-                            ),
-                            borderRadius: BorderRadius.circular(22),
-                            boxShadow: [
-                              BoxShadow(
-                                color: (isOnline ? AppColors.primaryEmerald : Colors.black).withAlpha(45),
-                                blurRadius: 18,
-                                offset: const Offset(0, 8),
-                              ),
-                            ],
-                          ),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withAlpha(18),
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(
-                                    color: (isOnline ? const Color(0xFF34D399) : Colors.white30).withAlpha(120),
-                                  ),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Container(
-                                      width: 8,
-                                      height: 8,
-                                      decoration: BoxDecoration(
-                                        color: isOnline ? const Color(0xFF34D399) : Colors.white54,
-                                        shape: BoxShape.circle,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      isOnline
-                                          ? (widget.showAvailablePool ? 'LIVE POOL SCANNER' : 'RADAR ACTIVE • HIGH ACCURACY GPS')
-                                          : 'DUTY OFF • RADAR PAUSED',
-                                      style: TextStyle(
-                                        color: isOnline ? const Color(0xFF6EE7B7) : Colors.white70,
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w800,
-                                        letterSpacing: 0.7,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(height: 24),
-                              SizedBox(
-                                width: 190,
-                                height: 190,
-                                child: CustomPaint(
-                                  painter: _RadarPulsePainter(
-                                    isActive: isOnline,
-                                    color: widget.showAvailablePool ? const Color(0xFF818CF8) : const Color(0xFF34D399),
-                                  ),
-                                  child: Center(
-                                    child: Container(
-                                      width: 66,
-                                      height: 66,
-                                      decoration: BoxDecoration(
-                                        gradient: LinearGradient(
-                                          colors: isOnline
-                                              ? (widget.showAvailablePool
-                                                  ? [const Color(0xFF6366F1), const Color(0xFF4F46E5)]
-                                                  : [const Color(0xFF10B981), const Color(0xFF059669)])
-                                              : [const Color(0xFF475569), const Color(0xFF334155)],
-                                          begin: Alignment.topLeft,
-                                          end: Alignment.bottomRight,
-                                        ),
-                                        shape: BoxShape.circle,
-                                        boxShadow: [
-                                          BoxShadow(
-                                            color: (isOnline ? const Color(0xFF34D399) : Colors.black).withAlpha(90),
-                                            blurRadius: 16,
-                                            spreadRadius: 2,
-                                          ),
-                                        ],
-                                        border: Border.all(color: Colors.white.withAlpha(180), width: 2),
-                                      ),
-                                      child: Icon(
-                                        widget.showAvailablePool ? Icons.explore_rounded : Icons.two_wheeler_rounded,
-                                        color: Colors.white,
-                                        size: 32,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 22),
-                              Text(
-                                isOnline
-                                    ? (widget.showAvailablePool ? 'Scanning Order Pool...' : 'Searching for Orders...')
-                                    : 'You are Offline',
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w900,
-                                  fontSize: 19,
-                                  letterSpacing: 0.2,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                isOnline
-                                    ? 'Looking for nearby Nellore store pickups.\nNew orders will alert & ring automatically.'
-                                    : 'Tap the ON/OFF button at the top right\nto activate radar and receive deliveries.',
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 12.5,
-                                  height: 1.45,
-                                ),
-                              ),
-                              const SizedBox(height: 22),
-                              ElevatedButton.icon(
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: Colors.white.withAlpha(22),
-                                  foregroundColor: Colors.white,
-                                  elevation: 0,
-                                  side: BorderSide(color: Colors.white.withAlpha(65)),
-                                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 11),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-                                ),
-                                onPressed: _handleRefresh,
-                                icon: const Icon(Icons.radar_rounded, size: 18, color: Color(0xFF34D399)),
-                                label: const Text('Refresh Radar & GPS', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
-                              ),
-                            ],
+                            color: isOnline ? radarAccent : const Color(0xFF94A3B8),
+                            shape: BoxShape.circle,
                           ),
                         ),
+                        const SizedBox(width: 6),
+                        Text(
+                          isOnline
+                              ? (widget.showAvailablePool ? 'LIVE POOL SCANNER' : 'RADAR ACTIVE • LIVE GPS')
+                              : 'DUTY OFF • RADAR PAUSED',
+                          style: TextStyle(
+                            color: isOnline ? radarAccent : AppColors.textMuted,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.6,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 22),
+                ],
+                SizedBox(
+                  width: size,
+                  height: size,
+                  child: CustomPaint(
+                    painter: _RadarPulsePainter(
+                      isActive: isOnline,
+                      color: radarAccent,
+                    ),
+                    child: Center(
+                      child: Container(
+                        width: iconCircle,
+                        height: iconCircle,
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: isOnline
+                                ? (widget.showAvailablePool
+                                    ? [const Color(0xFF6366F1), const Color(0xFF4F46E5)]
+                                    : [const Color(0xFF10B981), const Color(0xFF059669)])
+                                : [const Color(0xFF94A3B8), const Color(0xFF64748B)],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(
+                              color: (isOnline ? radarAccent : const Color(0xFF94A3B8)).withAlpha(70),
+                              blurRadius: compact ? 10 : 16,
+                              spreadRadius: compact ? 1 : 2,
+                            ),
+                          ],
+                          border: Border.all(color: Colors.white, width: 2.5),
+                        ),
+                        child: Icon(
+                          widget.showAvailablePool ? Icons.explore_rounded : Icons.two_wheeler_rounded,
+                          color: Colors.white,
+                          size: compact ? 22 : 32,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                SizedBox(height: compact ? 12 : 20),
+                Text(
+                  isOnline
+                      ? (widget.showAvailablePool ? 'Scanning Order Pool...' : 'Searching for orders...')
+                      : 'You are Offline',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: AppColors.primaryDark,
+                    fontWeight: FontWeight.w900,
+                    fontSize: compact ? 13 : 19,
+                    letterSpacing: 0.1,
+                  ),
+                ),
+                if (!compact) ...[
+                  const SizedBox(height: 7),
+                  Text(
+                    isOnline
+                        ? 'Looking for nearby store pickups.\nNew orders will alert & ring automatically.'
+                        : 'Tap the ON/OFF button at the top right\nto activate radar and receive deliveries.',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: AppColors.textMuted,
+                      fontSize: 12.5,
+                      height: 1.45,
+                    ),
+                  ),
+                ],
+                SizedBox(height: compact ? 12 : 22),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: isOnline ? radarAccent.withAlpha(18) : const Color(0xFFF1F5F9),
+                    foregroundColor: isOnline ? radarAccent : AppColors.primaryDark,
+                    elevation: 0,
+                    side: BorderSide(color: isOnline ? radarAccent.withAlpha(80) : AppColors.borderSubtle),
+                    padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 20, vertical: compact ? 7 : 11),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+                  ),
+                  onPressed: _handleRefresh,
+                  icon: Icon(Icons.radar_rounded, size: compact ? 14 : 18, color: isOnline ? radarAccent : AppColors.textMuted),
+                  label: Text(
+                    compact ? 'Refresh' : 'Refresh Radar & GPS',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: compact ? 11 : 12.5),
+                  ),
+                ),
+              ],
+            );
+          }
+
+          Widget buildPoolCard(QueryDocumentSnapshot oDoc) {
+            final od = oDoc.data() as Map<String, dynamic>;
+            final sName = (od['storeName'] ?? 'Store').toString();
+            final dAddr = (od['deliveryAddress'] ?? 'Nellore').toString();
+            final sPt = _resolveStorePoint(od);
+            final cPt = _resolveCustomerPoint(od);
+            final double riderToStoreKm = _haversineKm(riderLatLng, sPt);
+            final double storeToCustKm = _haversineKm(sPt, cPt);
+            final bool canAccept = isOnline && !hasPickedUpOrder && myActiveOrders.length < 2;
+
+            return Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.borderSubtle),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withAlpha(8),
+                    blurRadius: 6,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.inventory_2_rounded, size: 13.5, color: Color(0xFFEA580C)),
+                      const SizedBox(width: 5),
+                      Expanded(
+                        child: Text(
+                          sName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: AppColors.primaryDark),
+                        ),
+                      ),
+                      Text(
+                        '${riderToStoreKm.toStringAsFixed(1)} km',
+                        style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFFEA580C)),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 5),
+                  Row(
+                    children: [
+                      const Icon(Icons.location_on_rounded, size: 13.5, color: AppColors.primaryEmerald),
+                      const SizedBox(width: 5),
+                      Expanded(
+                        child: Text(
+                          dAddr,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.textMuted),
+                        ),
+                      ),
+                      Text(
+                        '${storeToCustKm.toStringAsFixed(1)} km',
+                        style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.primaryEmerald),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 30,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: canAccept ? AppColors.primaryEmerald : const Color(0xFFCBD5E1),
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        padding: EdgeInsets.zero,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                      onPressed: canAccept
+                          ? () {
+                              widget.onOrderAccepted?.call(oDoc.id);
+                              _acceptPoolOrder(
+                                context,
+                                oDoc.id,
+                                od,
+                                myActiveOrders.length,
+                                hasPickedUpOrder: hasPickedUpOrder,
+                              );
+                            }
+                          : null,
+                      child: Text(
+                        isOnline ? 'ACCEPT' : 'OFFLINE',
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 0.4),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
+
+          return Container(
+            color: Colors.white,
+            child: RefreshIndicator(
+              color: AppColors.primaryEmerald,
+              onRefresh: _handleRefresh,
+              child: LayoutBuilder(
+                builder: (context, constraints) => SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                    child: Column(
+                      children: [
+                        summaryHeader(),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 8, 12, 14),
+                          child: Container(
+                            width: double.infinity,
+                            constraints: BoxConstraints(minHeight: (constraints.maxHeight - 120).clamp(320.0, 560.0)),
+                            padding: EdgeInsets.symmetric(horizontal: showSplitPool ? 10 : 20, vertical: showSplitPool ? 14 : 26),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF8FAFC),
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(color: AppColors.borderSubtle),
+                            ),
+                            child: showSplitPool
+                                ? Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Expanded(
+                                        flex: 4,
+                                        child: Padding(
+                                          padding: const EdgeInsets.only(top: 16, right: 8),
+                                          child: buildRadarColumn(compact: true),
+                                        ),
+                                      ),
+                                      Container(
+                                        width: 1,
+                                        height: (constraints.maxHeight - 160).clamp(260.0, 500.0),
+                                        color: AppColors.borderSubtle,
+                                      ),
+                                      Expanded(
+                                        flex: 6,
+                                        child: Padding(
+                                          padding: const EdgeInsets.only(left: 10),
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Row(
+                                                children: [
+                                                  Container(
+                                                    width: 7,
+                                                    height: 7,
+                                                    decoration: const BoxDecoration(
+                                                      color: AppColors.primaryEmerald,
+                                                      shape: BoxShape.circle,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 6),
+                                                  Text(
+                                                    'ORDER POOL (${availableOrders.length})',
+                                                    style: const TextStyle(
+                                                      fontSize: 10.5,
+                                                      fontWeight: FontWeight.w900,
+                                                      color: AppColors.primaryDark,
+                                                      letterSpacing: 0.5,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                              const SizedBox(height: 10),
+                                              ...availableOrders.map(buildPoolCard),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  )
+                                : buildRadarColumn(compact: false),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -3241,9 +3403,9 @@ class _RadarPulsePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
     final maxRadius = size.width / 2;
-    final baseColor = isActive ? color : Colors.white;
+    final baseColor = isActive ? color : const Color(0xFF94A3B8);
 
-    final ringAlphas = isActive ? [110, 70, 38] : [35, 22, 14];
+    final ringAlphas = isActive ? [130, 85, 50] : [75, 50, 30];
     final ringFractions = [0.50, 0.74, 0.98];
 
     for (int i = 0; i < 3; i++) {
