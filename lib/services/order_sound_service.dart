@@ -28,7 +28,7 @@ class OrderSoundService {
     return AudioContext(
       android: AudioContextAndroid(
         isSpeakerphoneOn: false,
-        stayAwake: false,
+        stayAwake: true,
         contentType: AndroidContentType.sonification,
         usageType: AndroidUsageType.alarm,
         audioFocus: AndroidAudioFocus.gainTransientMayDuck,
@@ -55,14 +55,32 @@ class OrderSoundService {
   /// Ensure ringtone is actively playing (never interrupts if already playing)
   static Future<void> ensureLoopingAlert() async {
     if (_isStarting || _isMuted) return;
-    if (!_isPlaying) {
+    if (!_isPlaying || _player == null) {
+      _isPlaying = false;
       await startLoopingAlert();
       return;
     }
     try {
-      if (_player == null || _player!.state != PlayerState.playing) {
+      final st = _player!.state;
+      // Only restart if actually stopped/completed/disposed (never interrupt playing/buffering when 2nd order arrives)
+      if (st == PlayerState.stopped || st == PlayerState.completed || st == PlayerState.disposed) {
         _isPlaying = false;
         await startLoopingAlert();
+      } else {
+        await _player!.setVolume(1.0);
+        _completeSub = _player!.onPlayerComplete.listen((_) async {
+          if (_isPlaying && !_isMuted && !_isStarting) {
+            try {
+              await _player?.resume();
+            } catch (_) {
+              _isPlaying = false;
+              await startLoopingAlert();
+            }
+          }
+        });
+        if (st == PlayerState.paused) {
+          await _player!.resume();
+        }
       }
     } catch (_) {
       _isPlaying = false;
@@ -125,9 +143,12 @@ class OrderSoundService {
       _watchdogTimer = Timer.periodic(const Duration(seconds: 3), (_) async {
         if (!_isPlaying || _isMuted || _isStarting) return;
         try {
-          if (_player == null || _player!.state != PlayerState.playing) {
+          final st = _player?.state;
+          if (_player == null || st == PlayerState.stopped || st == PlayerState.completed || st == PlayerState.disposed) {
             _isPlaying = false;
             await startLoopingAlert();
+          } else if (st == PlayerState.paused) {
+            await _player!.resume();
           }
         } catch (_) {
           _isPlaying = false;

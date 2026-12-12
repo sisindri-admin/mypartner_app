@@ -25,6 +25,9 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
   int _currentIndex = 0;
   int _syncEpoch = 0;
   Timer? _gpsTimer;
+  StreamSubscription<Position>? _positionSub;
+  LatLng? _lastPushedLatLng;
+  DateTime? _lastIdleHeartbeatAt;
   final Set<String> _knownAssignedIds = {};
   final Set<String> _knownPoolIds = {};
   final Set<String> _dismissedOrderIds = {};
@@ -72,6 +75,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
   @override
   void dispose() {
     _gpsTimer?.cancel();
+    _positionSub?.cancel();
     _alertOrdersNotifier.dispose();
     _hasActiveTripNotifier.dispose();
     OrderSoundService.stopAlert();
@@ -79,10 +83,113 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
   }
 
   void _startGpsHeartbeat() {
-    _pushCurrentLocation();
-    _gpsTimer = Timer.periodic(const Duration(seconds: 15), (_) {
-      _pushCurrentLocation();
+    _pushCurrentLocation(forceHighAccuracy: true);
+    _startForegroundLocationStream();
+    // 5-minute idle heartbeat so Admin knows rider is still online while parked at a store
+    _gpsTimer?.cancel();
+    _gpsTimer = Timer.periodic(const Duration(minutes: 5), (_) async {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) return;
+      final now = DateTime.now();
+      if (_lastIdleHeartbeatAt != null && now.difference(_lastIdleHeartbeatAt!).inMinutes < 4) return;
+      try {
+        final partnerDoc = await FirebaseFirestore.instance.collection('delivery_partners').doc(user.uid).get();
+        if (!partnerDoc.exists || partnerDoc.data()?['isOnline'] != true) return;
+        _lastIdleHeartbeatAt = now;
+        await FirebaseFirestore.instance.collection('delivery_partners').doc(user.uid).set({
+          'lastLocationUpdate': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      } catch (_) {}
     });
+  }
+
+  Future<void> _startForegroundLocationStream() async {
+    try {
+      LocationPermission perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) return;
+
+      await _positionSub?.cancel();
+      final LocationSettings settings = AndroidSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 5,
+        intervalDuration: const Duration(seconds: 3),
+        foregroundNotificationConfig: const ForegroundNotificationConfig(
+          notificationTitle: 'Flash2Mart Delivery • Online',
+          notificationText: 'Live GPS active for orders & navigation',
+          enableWakeLock: true,
+        ),
+      );
+
+      _positionSub = Geolocator.getPositionStream(locationSettings: settings).listen((pos) {
+        _handleLivePositionUpdate(pos);
+      }, onError: (_) {});
+    } catch (_) {}
+  }
+
+  Future<void> _handleLivePositionUpdate(Position pos) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    final now = DateTime.now();
+    // Minimum 3s throttle between Firestore writes
+    if (_lastGpsSyncAt != null && now.difference(_lastGpsSyncAt!).inSeconds < 3) return;
+    final currentLatLng = LatLng(pos.latitude, pos.longitude);
+    // Strict >= 5m movement filter to prevent stationary Firestore writes
+    if (_lastPushedLatLng != null) {
+      final movedMeters = _haversineKm(_lastPushedLatLng!, currentLatLng) * 1000.0;
+      if (movedMeters < 5.0) return;
+    }
+
+    try {
+      final partnerDoc = await FirebaseFirestore.instance.collection('delivery_partners').doc(user.uid).get();
+      if (!partnerDoc.exists || partnerDoc.data()?['isOnline'] != true) return;
+
+      _lastGpsSyncAt = now;
+      _lastPushedLatLng = currentLatLng;
+      final geo = GeoPoint(pos.latitude, pos.longitude);
+
+      await FirebaseFirestore.instance.collection('delivery_partners').doc(user.uid).set({
+        'currentLocation': geo,
+        'latitude': pos.latitude,
+        'longitude': pos.longitude,
+        'heading': pos.heading,
+        'lastLocationUpdate': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+
+      final activeOrders = await FirebaseFirestore.instance
+          .collection('orders')
+          .where('deliveryPartnerId', isEqualTo: user.uid)
+          .get();
+
+      for (final oDoc in activeOrders.docs) {
+        final oData = oDoc.data();
+        final s = (oData['orderStatus'] ?? oData['status'] ?? '').toString().toLowerCase();
+        if (s == 'delivered' || s == 'completed' || s == 'cancelled' || s == 'rejected') continue;
+
+        double traveledKm = ParseUtils.toDouble(oData['traveledKm'], 0.0);
+        final double prevLat = ParseUtils.toDouble(oData['lastTrackedLat'], 0.0);
+        final double prevLng = ParseUtils.toDouble(oData['lastTrackedLng'], 0.0);
+        if (prevLat != 0.0 && prevLng != 0.0) {
+          final deltaKm = _haversineKm(LatLng(prevLat, prevLng), currentLatLng);
+          if (deltaKm >= 0.005 && deltaKm <= 5.0) {
+            traveledKm += deltaKm;
+          }
+        }
+
+        await oDoc.reference.update({
+          'deliveryPartnerLocation': geo,
+          'deliveryPartnerLat': pos.latitude,
+          'deliveryPartnerLng': pos.longitude,
+          'lastTrackedLat': pos.latitude,
+          'lastTrackedLng': pos.longitude,
+          'traveledKm': double.parse(traveledKm.toStringAsFixed(3)),
+          'heading': pos.heading,
+          'lastLocationUpdate': FieldValue.serverTimestamp(),
+        });
+      }
+    } catch (_) {}
   }
 
   Future<void> _pushCurrentLocation({bool forceHighAccuracy = false}) async {
@@ -246,8 +353,11 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
         'onlineSessionStartedAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
-      _pushCurrentLocation();
+      _pushCurrentLocation(forceHighAccuracy: true);
+      _startForegroundLocationStream();
     } else {
+      _positionSub?.cancel();
+      _positionSub = null;
       int addedSecs = 0;
       final dynamic ts = currentPartnerData?['onlineSessionStartedAt'];
       if (ts is Timestamp) {

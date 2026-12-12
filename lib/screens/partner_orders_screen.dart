@@ -1122,7 +1122,7 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
     if (uid != null && uid.isNotEmpty) {
       try {
         if (_isPickedUpStatus(nextStatus)) {
-          await FirebaseFirestore.instance.collection('deliveryPartners').doc(uid).update({
+          await FirebaseFirestore.instance.collection('delivery_partners').doc(uid).update({
             'isOutForDelivery': true,
             'acceptingBatch': false,
             'updatedAt': FieldValue.serverTimestamp(),
@@ -1140,7 +1140,7 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
             if (sl == 'delivered' || sl == 'completed' || sl == 'cancelled' || sl == 'rejected') return false;
             return _isPickedUpStatus(s);
           });
-          await FirebaseFirestore.instance.collection('deliveryPartners').doc(uid).update({
+          await FirebaseFirestore.instance.collection('delivery_partners').doc(uid).update({
             'isOutForDelivery': stillDelivering,
             'acceptingBatch': !stillDelivering,
             'updatedAt': FieldValue.serverTimestamp(),
