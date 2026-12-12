@@ -772,6 +772,9 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                                     final item = currentAlerts[i];
                                     final docId = item['docId'].toString();
                                     final itemIsPool = item['isPool'] == true;
+                                    final String otherDocId = multiNow
+                                        ? currentAlerts[i == 0 ? 1 : 0]['docId'].toString()
+                                        : '';
                                     if (itemIsPool) {
                                       await FirebaseFirestore.instance.collection('orders').doc(docId).update({
                                         'deliveryPartnerId': user.uid,
@@ -785,6 +788,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                                         'currentStatus': 'Accepted',
                                         if (multiNow) 'isBatchedOrder': true,
                                         if (multiNow) 'batchSequence': i + 1,
+                                        if (otherDocId.isNotEmpty) 'batchedWithOrderId': otherDocId,
                                         'updatedAt': FieldValue.serverTimestamp(),
                                         'trackingHistory': FieldValue.arrayUnion([
                                           {
@@ -794,6 +798,13 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
                                             'updatedBy': 'DeliveryPartner',
                                           }
                                         ]),
+                                      });
+                                    } else if (multiNow && otherDocId.isNotEmpty) {
+                                      await FirebaseFirestore.instance.collection('orders').doc(docId).update({
+                                        'isBatchedOrder': true,
+                                        'batchSequence': i + 1,
+                                        'batchedWithOrderId': otherDocId,
+                                        'updatedAt': FieldValue.serverTimestamp(),
                                       });
                                     }
                                   }

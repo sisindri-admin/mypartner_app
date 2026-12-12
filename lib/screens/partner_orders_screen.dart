@@ -467,6 +467,7 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
     final vNo = (widget.partnerData['vehicleNumber'] ?? '').toString();
 
     int newSeq = 1;
+    String linkedOrderId = '';
     if (currentActiveCount >= 1) {
       final activeSnap = await FirebaseFirestore.instance
           .collection('orders')
@@ -493,6 +494,7 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
         final exStore = _extractPoint(edData['storeLocation'] ?? edData['merchantLocation'], const LatLng(14.4485, 79.9890));
         final exCust = _extractPoint(edData['customerLocation'] ?? edData['deliveryLocation'], const LatLng(14.4328, 79.9772));
         final distEx = _haversineKm(exStore, exCust);
+        linkedOrderId = ed.id;
         if (distNew < distEx) {
           newSeq = 1;
           await ed.reference.update({'isBatchedOrder': true, 'batchSequence': 2, 'batchedWithOrderId': docId});
@@ -515,6 +517,7 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
       'currentStatus': 'Accepted',
       'isBatchedOrder': currentActiveCount >= 1,
       'batchSequence': newSeq,
+      if (linkedOrderId.isNotEmpty) 'batchedWithOrderId': linkedOrderId,
       'updatedAt': FieldValue.serverTimestamp(),
       'trackingHistory': FieldValue.arrayUnion([
         {
@@ -1206,13 +1209,48 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
     double surgeBonus = first['surge'] ?? 0.0;
     double totalEarned = first['total'] ?? currentOrderPayout;
 
-    if (isMultiAllDone && batchWithOrderId.isNotEmpty) {
-      final second = await processSingleOrder(batchWithOrderId);
-      basePay += second['base'] ?? 0.0;
-      distanceKm += second['km'] ?? 0.0;
-      distancePay += second['distPay'] ?? 0.0;
-      surgeBonus += second['surge'] ?? 0.0;
-      totalEarned += second['total'] ?? 0.0;
+    if (isMultiAllDone) {
+      String partnerOrderId = batchWithOrderId.trim();
+      if (partnerOrderId.isEmpty) {
+        try {
+          final uid = FirebaseAuth.instance.currentUser?.uid;
+          if (uid != null && uid.isNotEmpty) {
+            final recentSnap = await FirebaseFirestore.instance
+                .collection('orders')
+                .where('deliveryPartnerId', isEqualTo: uid)
+                .get();
+            final cutoff = DateTime.now().subtract(const Duration(hours: 2));
+            DateTime? latestDt;
+            for (final rd in recentSnap.docs) {
+              if (rd.id == docId) continue;
+              final rm = rd.data();
+              final rs = (rm['orderStatus'] ?? rm['status'] ?? '').toString().toLowerCase();
+              if (rs != 'delivered' && rs != 'completed') continue;
+              final dynamic ts = rm['deliveredAt'] ?? rm['updatedAt'];
+              final dt = ts is Timestamp ? ts.toDate() : null;
+              if (dt == null || dt.isBefore(cutoff)) continue;
+              final bool linkedToCurrent = (rm['batchedWithOrderId'] ?? '').toString() == docId;
+              final bool markedBatched = rm['isBatchedOrder'] == true;
+              if (linkedToCurrent) {
+                partnerOrderId = rd.id;
+                break;
+              }
+              if (markedBatched && (latestDt == null || dt.isAfter(latestDt))) {
+                latestDt = dt;
+                partnerOrderId = rd.id;
+              }
+            }
+          }
+        } catch (_) {}
+      }
+      if (partnerOrderId.isNotEmpty) {
+        final second = await processSingleOrder(partnerOrderId);
+        basePay += second['base'] ?? 0.0;
+        distanceKm += second['km'] ?? 0.0;
+        distancePay += second['distPay'] ?? 0.0;
+        surgeBonus += second['surge'] ?? 0.0;
+        totalEarned += second['total'] ?? 0.0;
+      }
     }
 
     await _loadTodayStats();
@@ -1454,6 +1492,14 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
             batchWithOrderId: batchWithOrderId,
           );
         }
+      } else {
+        // 1st order of a multi-order batch: save its earnings immediately in background
+        await _calculateAndSaveOrderEarnings(
+          docId: docId,
+          currentOrderPayout: currentOrderPayout,
+          isMultiAllDone: false,
+          batchWithOrderId: batchWithOrderId,
+        );
       }
       await _loadTodayStats();
     }
