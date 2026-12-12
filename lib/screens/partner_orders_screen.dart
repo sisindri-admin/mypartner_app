@@ -123,12 +123,16 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
     final now = DateTime.now();
     final todayKey = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
     final savedDate = (pData['onlineStatsDate'] ?? '').toString();
-    int totalSecs = (savedDate == todayKey) ? ParseUtils.toInt(pData['todayOnlineSeconds'], 0) : 0;
+    if (savedDate != todayKey) {
+      return '0m';
+    }
+    int totalSecs = ParseUtils.toInt(pData['todayOnlineSeconds'], 0);
     if (pData['isOnline'] == true && pData['onlineSessionStartedAt'] is Timestamp) {
       final startedAt = (pData['onlineSessionStartedAt'] as Timestamp).toDate();
       final todayStart = DateTime(now.year, now.month, now.day);
-      final effectiveStart = startedAt.isBefore(todayStart) ? todayStart : startedAt;
-      totalSecs += now.difference(effectiveStart).inSeconds.clamp(0, 86400);
+      if (!startedAt.isBefore(todayStart)) {
+        totalSecs += now.difference(startedAt).inSeconds.clamp(0, 86400);
+      }
     }
     final int mins = totalSecs ~/ 60;
     final int h = mins ~/ 60;

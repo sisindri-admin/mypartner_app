@@ -33,6 +33,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
   bool _hasActiveTrip = false;
   final ValueNotifier<bool> _hasActiveTripNotifier = ValueNotifier(false);
   DateTime? _lastGpsSyncAt;
+  String? _lastResetDateKey;
   final ValueNotifier<List<Map<String, dynamic>>> _alertOrdersNotifier = ValueNotifier([]);
   Stream<DocumentSnapshot>? _partnerStream;
   Stream<QuerySnapshot>? _ordersStream;
@@ -166,6 +167,26 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
         backgroundColor: AppColors.primaryEmerald,
       ),
     );
+  }
+
+  void _checkAndResetDailyOnlineTime(Map<String, dynamic> pData) {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null || pData.isEmpty) return;
+    final now = DateTime.now();
+    final todayKey = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final savedDate = (pData['onlineStatsDate'] ?? '').toString();
+    if (savedDate == todayKey || _lastResetDateKey == todayKey) return;
+    _lastResetDateKey = todayKey;
+    final bool isOnline = pData['isOnline'] == true;
+    FirebaseFirestore.instance.collection('delivery_partners').doc(user.uid).set({
+      'onlineStatsDate': todayKey,
+      'todayOnlineSeconds': 0,
+      if (isOnline)
+        'onlineSessionStartedAt': FieldValue.serverTimestamp()
+      else
+        'onlineSessionStartedAt': FieldValue.delete(),
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true)).catchError((_) {});
   }
 
   Future<void> _toggleOnline(bool newVal, {Map<String, dynamic>? currentPartnerData}) async {
@@ -929,6 +950,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
             : <String, dynamic>{};
         final bool isOnline = pData['isOnline'] == true;
         final String partnerName = (pData['name'] ?? 'Partner').toString();
+        _checkAndResetDailyOnlineTime(pData);
 
         final pages = [
           PartnerOrdersScreen(
