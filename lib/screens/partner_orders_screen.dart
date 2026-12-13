@@ -2340,24 +2340,7 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                                       ],
                                     ),
                                     if (isStoreReachedOrLater && items.isNotEmpty) ...[
-                                      const Padding(
-                                        padding: EdgeInsets.symmetric(vertical: 14),
-                                        child: Divider(height: 1, color: AppColors.borderSubtle),
-                                      ),
-                                      Text(
-                                        'ORDER ITEMS (${items.length})',
-                                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: AppColors.textMuted, letterSpacing: 0.5),
-                                      ),
-                                      const SizedBox(height: 6),
-                                      ...items.map((item) {
-                                        final m = (item is Map) ? item : <String, dynamic>{};
-                                        final name = (m['name'] ?? m['title'] ?? 'Item').toString();
-                                        final qty = ParseUtils.toInt(m['qty'] ?? m['quantity'], 1);
-                                        return Padding(
-                                          padding: const EdgeInsets.symmetric(vertical: 2.5),
-                                          child: Text('• $qty x $name', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.primaryDark)),
-                                        );
-                                      }),
+                                      ..._buildOrderItemsSection(items),
                                     ],
                                   ] else ...[
                                     // After pickup completed: hide pickup details and show ONLY Delivery details
@@ -2463,24 +2446,7 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                                       ],
                                     ),
                                     if (items.isNotEmpty) ...[
-                                      const Padding(
-                                        padding: EdgeInsets.symmetric(vertical: 14),
-                                        child: Divider(height: 1, color: AppColors.borderSubtle),
-                                      ),
-                                      Text(
-                                        'ORDER ITEMS (${items.length})',
-                                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: AppColors.textMuted, letterSpacing: 0.5),
-                                      ),
-                                      const SizedBox(height: 6),
-                                      ...items.map((item) {
-                                        final m = (item is Map) ? item : <String, dynamic>{};
-                                        final name = (m['name'] ?? m['title'] ?? 'Item').toString();
-                                        final qty = ParseUtils.toInt(m['qty'] ?? m['quantity'], 1);
-                                        return Padding(
-                                          padding: const EdgeInsets.symmetric(vertical: 3),
-                                          child: Text('• $qty x $name', style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: AppColors.primaryDark)),
-                                        );
-                                      }),
+                                      ..._buildOrderItemsSection(items),
                                     ],
                                   ],
                                 ],
@@ -3390,6 +3356,96 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
       ),
       child: Icon(icon, color: Colors.white, size: 17),
     );
+  }
+
+  List<Widget> _buildOrderItemsSection(List items) {
+    int totalUnits = 0;
+    for (final item in items) {
+      final m = (item is Map) ? item : <String, dynamic>{};
+      totalUnits += ParseUtils.toInt(m['qty'] ?? m['quantity'], 1);
+    }
+    final String headerText = totalUnits > items.length
+        ? 'ORDER ITEMS (${items.length} • $totalUnits units total)'
+        : 'ORDER ITEMS (${items.length})';
+
+    return [
+      const Padding(
+        padding: EdgeInsets.symmetric(vertical: 14),
+        child: Divider(height: 1, color: AppColors.borderSubtle),
+      ),
+      Text(
+        headerText,
+        style: const TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w900,
+          color: AppColors.textMuted,
+          letterSpacing: 0.5,
+        ),
+      ),
+      const SizedBox(height: 8),
+      ...items.map((item) {
+        final m = (item is Map) ? item : <String, dynamic>{};
+        final name = (m['name'] ?? m['title'] ?? 'Item').toString().trim();
+        final qty = ParseUtils.toInt(m['qty'] ?? m['quantity'], 1);
+        final unitRaw = (m['unit'] ?? m['weight'] ?? m['packSize'] ?? m['variant'] ?? m['measure'] ?? '').toString().trim();
+        final bool hasUnit = unitRaw.isNotEmpty && unitRaw.toLowerCase() != 'null';
+
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFECFDF5),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: const Color(0xFFA7F3D0)),
+                ),
+                child: Text(
+                  '${qty}x',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w900,
+                    color: Color(0xFF047857),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Text(
+                  name.isNotEmpty ? name : 'Item',
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.primaryDark,
+                  ),
+                ),
+              ),
+              if (hasUnit) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Text(
+                    unitRaw,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF334155),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      }),
+    ];
   }
 }
 
