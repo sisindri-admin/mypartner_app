@@ -11,6 +11,7 @@ import '../constants/app_colors.dart';
 import '../utils/parse_utils.dart';
 import '../services/order_sound_service.dart';
 import '../services/notification_service.dart';
+import '../services/permission_helper.dart';
 import 'partner_orders_screen.dart';
 import 'partner_earnings_screen.dart';
 import 'partner_profile_screen.dart';
@@ -53,6 +54,11 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
     _pricingStream = FirebaseFirestore.instance.collection('app_settings').doc('pricing').snapshots();
     _initStreams();
     NotificationService.requestPermissions();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        PermissionHelper.showChecklistIfNeeded(context);
+      }
+    });
     _startGpsHeartbeat();
   }
 
@@ -183,8 +189,10 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
         intervalDuration: const Duration(seconds: 3),
         foregroundNotificationConfig: const ForegroundNotificationConfig(
           notificationTitle: 'Flash2Mart Delivery • Online',
-          notificationText: 'Live GPS active for orders & navigation',
+          notificationText: 'Live GPS & Order Alerts active in background',
           enableWakeLock: true,
+          enableWifiLock: true,
+          setOngoing: true,
         ),
       );
 
@@ -208,8 +216,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
     }
 
     try {
-      final partnerDoc = await FirebaseFirestore.instance.collection('delivery_partners').doc(user.uid).get();
-      if (!partnerDoc.exists || partnerDoc.data()?['isOnline'] != true) return;
+      if (!_latestIsOnline) return;
 
       _lastGpsSyncAt = now;
       _lastPushedLatLng = currentLatLng;

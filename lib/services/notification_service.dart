@@ -8,7 +8,7 @@ class NotificationService {
   static final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
   static bool _initialized = false;
 
-  static const String _orderChannelId = 'new_order_alerts_v2';
+  static const String _orderChannelId = 'new_order_alerts_v3';
   static const String _orderChannelName = 'New Order Alerts';
   static const String _orderChannelDesc = 'Loud ringtone alerts when a new delivery order arrives';
   static const int _orderNotificationId = 9001;
@@ -75,6 +75,7 @@ class NotificationService {
         vibrationPattern: Int64List.fromList([0, 600, 300, 600, 300, 800]),
         audioAttributesUsage: AudioAttributesUsage.alarm,
         visibility: NotificationVisibility.public,
+        additionalFlags: Int32List.fromList(<int>[4]), // FLAG_INSISTENT: repeat ringtone until accepted/dismissed
       );
       await _plugin.show(
         _orderNotificationId,
