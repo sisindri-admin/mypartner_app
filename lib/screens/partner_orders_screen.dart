@@ -466,9 +466,30 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;
 
-    final pName = (widget.partnerData['name'] ?? 'Delivery Partner').toString();
-    final pPhone = (widget.partnerData['phone'] ?? '').toString();
-    final vNo = (widget.partnerData['vehicleNumber'] ?? '').toString();
+    final pName = _firstNonEmpty([
+      widget.partnerData['fullName'],
+      widget.partnerData['name'],
+      widget.partnerData['partnerName'],
+      widget.partnerData['displayName'],
+      user.displayName,
+    ]);
+    final resolvedPartnerName = pName.isNotEmpty ? pName : 'Delivery Partner';
+    final pPhone = _firstNonEmpty([
+      widget.partnerData['phone'],
+      widget.partnerData['phoneNumber'],
+      widget.partnerData['mobile'],
+      user.phoneNumber,
+    ]);
+    final vNo = _firstNonEmpty([
+      widget.partnerData['vehicleNumber'],
+      widget.partnerData['bikeNumber'],
+      widget.partnerData['vehicleNo'],
+    ]);
+    final pPhoto = _firstNonEmpty([
+      widget.partnerData['photoUrl'],
+      widget.partnerData['profileImage'],
+      widget.partnerData['avatarUrl'],
+    ]);
 
     int newSeq = 1;
     String linkedOrderId = '';
@@ -512,9 +533,18 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
 
     await FirebaseFirestore.instance.collection('orders').doc(docId).update({
       'deliveryPartnerId': user.uid,
-      'deliveryPartnerName': pName,
+      'deliveryPartnerName': resolvedPartnerName,
       'deliveryPartnerPhone': pPhone,
+      if (pPhoto.isNotEmpty) 'deliveryPartnerPhoto': pPhoto,
       if (vNo.isNotEmpty) 'vehicleNumber': vNo,
+      'deliveryPartner': {
+        'id': user.uid,
+        'name': resolvedPartnerName,
+        'fullName': resolvedPartnerName,
+        'phone': pPhone,
+        if (vNo.isNotEmpty) 'vehicleNumber': vNo,
+        if (pPhoto.isNotEmpty) 'photoUrl': pPhoto,
+      },
       if (widget.partnerData['currentLocation'] != null) 'deliveryPartnerLocation': widget.partnerData['currentLocation'],
       'orderStatus': 'Accepted',
       'status': 'Accepted',
@@ -526,7 +556,7 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
       'trackingHistory': FieldValue.arrayUnion([
         {
           'status': 'Accepted',
-          'title': 'Accepted by $pName',
+          'title': 'Accepted by $resolvedPartnerName',
           'timestamp': DateTime.now().toIso8601String(),
           'updatedBy': 'DeliveryPartner',
         }
@@ -2593,7 +2623,23 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
               final data = doc.data() as Map<String, dynamic>;
               final orderId = (data['orderId'] ?? doc.id).toString();
               final rawStatus = (data['orderStatus'] ?? data['status'] ?? 'Placed').toString();
-              final storeName = (data['storeName'] ?? 'Flash2Mart Store').toString();
+              final storeName = _firstNonEmpty([
+                data['storeName'],
+                data['shopName'],
+                data['merchantName'],
+              ]);
+              final displayStoreName = storeName.isNotEmpty ? storeName : 'Flash2Mart Store';
+              final cardMerchantId = (data['merchantId'] ?? data['merchantUid'] ?? data['vendorId'] ?? '').toString().trim();
+              if (cardMerchantId.isNotEmpty) {
+                _ensureStoreLoaded(cardMerchantId);
+              }
+              final displayStoreAddress = _firstNonEmpty([
+                data['storeAddress'],
+                data['shopAddress'],
+                data['merchantLocationAddress'],
+                data['pickupAddress'],
+                _storeAddressCache[cardMerchantId],
+              ]);
               final address = (data['deliveryAddress'] ?? 'Nellore, AP').toString();
               final custUid = (data['userId'] ?? data['customerId'] ?? '').toString().trim();
               if (!widget.showAvailablePool && custUid.isNotEmpty) {
@@ -2921,7 +2967,24 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                       Row(
                         children: [
                           Expanded(
-                            child: Text('🏪 Pickup: $storeName', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '🏪 Pickup: $displayStoreName',
+                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  displayStoreAddress.isNotEmpty
+                                      ? displayStoreAddress
+                                      : 'Store pickup location',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 11.5, color: AppColors.textMuted),
+                                ),
+                              ],
+                            ),
                           ),
                           if (!widget.showAvailablePool)
                             TextButton.icon(
