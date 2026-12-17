@@ -36,20 +36,33 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
   final Set<String> _expandedMapIds = {};
   final Map<String, Map<String, String>> _customerCache = {};
   final Set<String> _customerFetching = {};
+  final Map<String, String> _storeNameCache = {};
   final Map<String, String> _storeAddressCache = {};
   final Set<String> _storeFetching = {};
+  final Set<String> _productLookupFetching = {};
   int _todayTrips = 0;
   double _todayPay = 0;
   Timer? _onlineTickTimer;
 
   void _ensureStoreLoaded(String merchantId) {
-    if (merchantId.isEmpty || _storeAddressCache.containsKey(merchantId) || _storeFetching.contains(merchantId)) return;
+    if (merchantId.isEmpty ||
+        (_storeNameCache.containsKey(merchantId) && _storeAddressCache.containsKey(merchantId)) ||
+        _storeFetching.contains(merchantId)) {
+      return;
+    }
     _storeFetching.add(merchantId);
     Future<void>(() async {
       try {
         final doc = await FirebaseFirestore.instance.collection('merchants').doc(merchantId).get();
         if (!doc.exists) return;
         final d = doc.data() ?? {};
+        final name = _firstNonEmpty([
+          d['storeName'],
+          d['shopName'],
+          d['merchantName'],
+          d['businessName'],
+          d['name'],
+        ]);
         final addr = _firstNonEmpty([
           d['address'],
           d['fullAddress'],
@@ -57,11 +70,70 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
           d['storeAddress'],
           d['shopAddress'],
           d['streetAddress'],
+          d['landmark'],
         ]);
-        if (addr.isNotEmpty && mounted) {
+        if ((name.isNotEmpty || addr.isNotEmpty) && mounted) {
           setState(() {
-            _storeAddressCache[merchantId] = addr;
+            if (name.isNotEmpty) _storeNameCache[merchantId] = name;
+            if (addr.isNotEmpty) _storeAddressCache[merchantId] = addr;
           });
+        }
+      } catch (_) {}
+    });
+  }
+
+  /// Resolves storeName & storeAddress even if merchantId is missing on the order doc
+  /// by inspecting items[0].id -> products/{baseId} -> merchants/{merchantId}.
+  void _ensureStoreFromOrder(String orderKey, Map<String, dynamic> data) {
+    final mId = _firstNonEmpty([
+      data['merchantId'],
+      data['merchantUid'],
+      data['vendorId'],
+      data['storeId'],
+    ]);
+    if (mId.isNotEmpty) {
+      _ensureStoreLoaded(mId);
+      return;
+    }
+    if (_storeNameCache.containsKey(orderKey) || _productLookupFetching.contains(orderKey)) {
+      return;
+    }
+    final items = data['items'];
+    if (items is! List || items.isEmpty) return;
+    final first = items.first;
+    if (first is! Map) return;
+    final rawProdId = (first['id'] ?? first['productId'] ?? '').toString().trim();
+    if (rawProdId.isEmpty) return;
+    final baseProdId = rawProdId.contains('__') ? rawProdId.split('__').first : rawProdId;
+
+    _productLookupFetching.add(orderKey);
+    Future<void>(() async {
+      try {
+        final pDoc = await FirebaseFirestore.instance.collection('products').doc(baseProdId).get();
+        if (!pDoc.exists) return;
+        final pd = pDoc.data() ?? {};
+        final pStoreName = _firstNonEmpty([pd['storeName'], pd['shopName'], pd['merchantName']]);
+        final pMerchantId = _firstNonEmpty([pd['merchantId'], pd['merchantUid'], pd['vendorId']]);
+        if (pStoreName.isNotEmpty && mounted) {
+          setState(() => _storeNameCache[orderKey] = pStoreName);
+        }
+        if (pMerchantId.isNotEmpty) {
+          final mDoc = await FirebaseFirestore.instance.collection('merchants').doc(pMerchantId).get();
+          if (mDoc.exists && mounted) {
+            final md = mDoc.data() ?? {};
+            final mName = _firstNonEmpty([md['storeName'], md['shopName'], md['merchantName'], md['businessName'], md['name']]);
+            final mAddr = _firstNonEmpty([md['address'], md['fullAddress'], md['locationAddress'], md['storeAddress'], md['shopAddress'], md['streetAddress']]);
+            setState(() {
+              if (mName.isNotEmpty) {
+                _storeNameCache[orderKey] = mName;
+                _storeNameCache[pMerchantId] = mName;
+              }
+              if (mAddr.isNotEmpty) {
+                _storeAddressCache[orderKey] = mAddr;
+                _storeAddressCache[pMerchantId] = mAddr;
+              }
+            });
+          }
         }
       } catch (_) {}
     });
@@ -1831,7 +1903,24 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
 
           Widget buildPoolCard(QueryDocumentSnapshot oDoc) {
             final od = oDoc.data() as Map<String, dynamic>;
-            final sName = (od['storeName'] ?? 'Store').toString();
+            final oMerchantId = _firstNonEmpty([od['merchantId'], od['merchantUid'], od['vendorId'], od['storeId']]);
+            _ensureStoreFromOrder(oDoc.id, od);
+            final rawSName = _firstNonEmpty([
+              od['storeName'],
+              od['shopName'],
+              od['merchantName'],
+              _storeNameCache[oMerchantId],
+              _storeNameCache[oDoc.id],
+            ]);
+            final sName = rawSName.isNotEmpty ? rawSName : 'Flash2Mart Store';
+            final sAddr = _firstNonEmpty([
+              od['storeAddress'],
+              od['shopAddress'],
+              od['merchantLocationAddress'],
+              od['pickupAddress'],
+              _storeAddressCache[oMerchantId],
+              _storeAddressCache[oDoc.id],
+            ]);
             final dAddr = (od['deliveryAddress'] ?? 'Nellore').toString();
             final sPt = _resolveStorePoint(od);
             final cPt = _resolveCustomerPoint(od);
@@ -1862,11 +1951,23 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
                       const Icon(Icons.inventory_2_rounded, size: 13.5, color: Color(0xFFEA580C)),
                       const SizedBox(width: 5),
                       Expanded(
-                        child: Text(
-                          sName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: AppColors.primaryDark),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              sName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w900, color: AppColors.primaryDark),
+                            ),
+                            if (sAddr.isNotEmpty)
+                              Text(
+                                sAddr,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w500, color: AppColors.textMuted),
+                              ),
+                          ],
                         ),
                       ),
                       Text(
@@ -2023,15 +2124,29 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
           final data = doc.data() as Map<String, dynamic>;
           final orderId = (data['orderId'] ?? doc.id).toString();
           final rawStatus = (data['orderStatus'] ?? data['status'] ?? 'Placed').toString();
-          final storeName = (data['storeName'] ?? 'Flash2Mart Store').toString();
-          final merchantId = (data['merchantId'] ?? data['storeId'] ?? '').toString().trim();
-          if (merchantId.isNotEmpty) _ensureStoreLoaded(merchantId);
+          final merchantId = _firstNonEmpty([
+            data['merchantId'],
+            data['merchantUid'],
+            data['vendorId'],
+            data['storeId'],
+          ]);
+          _ensureStoreFromOrder(doc.id, data);
+          final resolvedStoreName = _firstNonEmpty([
+            data['storeName'],
+            data['shopName'],
+            data['merchantName'],
+            _storeNameCache[merchantId],
+            _storeNameCache[doc.id],
+          ]);
+          final storeName = resolvedStoreName.isNotEmpty ? resolvedStoreName : 'Flash2Mart Store';
           final storeAddress = _firstNonEmpty([
             data['storeAddress'],
+            data['shopAddress'],
             data['merchantLocationAddress'],
             data['pickupAddress'],
             data['merchantAddress'],
             _storeAddressCache[merchantId],
+            _storeAddressCache[doc.id],
           ]);
           final address = (data['deliveryAddress'] ?? 'Nellore, AP').toString();
           final custUid = (data['userId'] ?? data['customerId'] ?? '').toString().trim();
@@ -2623,22 +2738,28 @@ class _PartnerOrdersScreenState extends State<PartnerOrdersScreen> {
               final data = doc.data() as Map<String, dynamic>;
               final orderId = (data['orderId'] ?? doc.id).toString();
               final rawStatus = (data['orderStatus'] ?? data['status'] ?? 'Placed').toString();
+              final cardMerchantId = _firstNonEmpty([
+                data['merchantId'],
+                data['merchantUid'],
+                data['vendorId'],
+                data['storeId'],
+              ]);
+              _ensureStoreFromOrder(doc.id, data);
               final storeName = _firstNonEmpty([
                 data['storeName'],
                 data['shopName'],
                 data['merchantName'],
+                _storeNameCache[cardMerchantId],
+                _storeNameCache[doc.id],
               ]);
               final displayStoreName = storeName.isNotEmpty ? storeName : 'Flash2Mart Store';
-              final cardMerchantId = (data['merchantId'] ?? data['merchantUid'] ?? data['vendorId'] ?? '').toString().trim();
-              if (cardMerchantId.isNotEmpty) {
-                _ensureStoreLoaded(cardMerchantId);
-              }
               final displayStoreAddress = _firstNonEmpty([
                 data['storeAddress'],
                 data['shopAddress'],
                 data['merchantLocationAddress'],
                 data['pickupAddress'],
                 _storeAddressCache[cardMerchantId],
+                _storeAddressCache[doc.id],
               ]);
               final address = (data['deliveryAddress'] ?? 'Nellore, AP').toString();
               final custUid = (data['userId'] ?? data['customerId'] ?? '').toString().trim();
