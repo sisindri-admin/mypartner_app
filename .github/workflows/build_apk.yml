@@ -36,7 +36,7 @@ jobs:
         run: flutter pub get
 
       - name: Build Release APK
-        run: flutter build apk --release --android-skip-build-dependency-validation
+        run: flutter build apk --release --android-skip-build-dependency-validation --build-number=${{ github.run_number }}
 
       - name: Rename APK for Mobile Download
         run: cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/flash2mart-delivery-release.apk
@@ -50,6 +50,7 @@ jobs:
       - name: Publish to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          make_latest: true
           files: build/app/outputs/flutter-apk/flash2mart-delivery-release.apk
           tag_name: release-${{ github.ref_name }}-${{ github.run_number }}
           name: Flash2Mart Delivery Partner (${{ github.ref_name }} #${{ github.run_number }})

@@ -1,7 +1,7 @@
 name: flash2mart_delivery
 description: "Flash2Mart Delivery Partner App synced with Customer, Merchant, and Admin apps."
 publish_to: 'none'
-version: 1.0.0+1
+version: 2.0.0+2
 
 environment:
   sdk: ^3.12.2
