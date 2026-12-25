@@ -35,6 +35,26 @@ jobs:
       - name: Get dependencies
         run: flutter pub get
 
+      - name: Configure Release Keystore Signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
+            cat <<EOF > android/key.properties
+          storePassword=$KEYSTORE_PASSWORD
+          keyPassword=$KEY_PASSWORD
+          keyAlias=$KEY_ALIAS
+          storeFile=upload-keystore.jks
+          EOF
+            echo "✅ Release keystore configured for permanent signing"
+          else
+            echo "⚠️ KEYSTORE_BASE64 secret not found — falling back to debug signing"
+          fi
+
       - name: Build Release APK
         run: flutter build apk --release --android-skip-build-dependency-validation --build-number=${{ github.run_number }}
 
