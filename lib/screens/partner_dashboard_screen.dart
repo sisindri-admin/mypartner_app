@@ -11,6 +11,7 @@ import '../constants/app_colors.dart';
 import '../utils/parse_utils.dart';
 import '../services/order_sound_service.dart';
 import '../services/notification_service.dart';
+import '../services/app_update_service.dart';
 import '../services/permission_helper.dart';
 import 'partner_orders_screen.dart';
 import 'partner_earnings_screen.dart';
@@ -54,9 +55,10 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
     _pricingStream = FirebaseFirestore.instance.collection('app_settings').doc('pricing').snapshots();
     _initStreams();
     NotificationService.requestPermissions();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (mounted) {
-        PermissionHelper.showChecklistIfNeeded(context);
+        await AppUpdateService.checkForUpdate(context);
+        if (mounted) PermissionHelper.showChecklistIfNeeded(context);
       }
     });
     _startGpsHeartbeat();
