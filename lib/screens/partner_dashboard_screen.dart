@@ -140,6 +140,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
       NotificationService.showNewOrderAlert(
         title: 'Flash2Mart • $countText',
         body: 'Tap to view & accept delivery order immediately.',
+        silentUpdate: OrderSoundService.isPlaying,
       );
       OrderSoundService.ensureLoopingAlert();
     }
@@ -668,6 +669,7 @@ class _PartnerDashboardScreenState extends State<PartnerDashboardScreen> {
     NotificationService.showNewOrderAlert(
       title: 'Flash2Mart • New Order from ${(firstAlert['storeName'] ?? 'Store')}',
       body: 'Tap to view & accept delivery order immediately.',
+      silentUpdate: OrderSoundService.isPlaying,
     );
 
     showGeneralDialog(

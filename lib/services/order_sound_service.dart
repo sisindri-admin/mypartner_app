@@ -13,11 +13,11 @@ class OrderSoundService {
   static Timer? _systemSoundTimer;
   static Timer? _watchdogTimer;
   static bool _isPlaying = false;
+  static bool get isPlaying => _isPlaying;
   static bool _isStarting = false;
   static bool _isMuted = false;
   static Uint8List? _cachedAudioBytes;
 
-  static bool get isPlaying => _isPlaying;
   static bool get isMuted => _isMuted;
 
   static AudioContext _buildAudioContext() {
@@ -156,7 +156,7 @@ class OrderSoundService {
 
       // Watchdog: if Android pauses/kills MediaPlayer, restart cleanly
       _watchdogTimer?.cancel();
-      _watchdogTimer = Timer.periodic(const Duration(seconds: 4), (_) async {
+      _watchdogTimer = Timer.periodic(const Duration(milliseconds: 1500), (_) async {
         if (!_isPlaying || _isMuted || _isStarting) return;
         try {
           final st = _player?.state;

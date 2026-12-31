@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'delivery_completion_processing_screen.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -3808,10 +3809,76 @@ class _DeliveryCompletionScreenState extends State<_DeliveryCompletionScreen> {
       }
     }
 
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dCtx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Row(
+          children: [
+            Icon(Icons.check_circle_outline_rounded, color: AppColors.primaryEmerald, size: 24),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Confirm Delivery Completion',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: Color(0xFF0F172A)),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.isCod
+                  ? 'Order Amount: ₹${widget.grandTotal.toStringAsFixed(0)}\nCash Collected: ₹${collectedAmt.toStringAsFixed(0)}\nOTP Verified: Yes'
+                  : 'Order Amount: ₹${widget.grandTotal.toStringAsFixed(0)}\nPayment: Paid Online\nOTP Verified: Yes',
+              style: const TextStyle(fontSize: 13.5, height: 1.5, color: Color(0xFF334155), fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 10),
+            const Text(
+              'Do you want to complete this delivery now?',
+              style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, false),
+            child: const Text('CANCEL', style: TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.w700)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primaryEmerald,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: const Text('OK, COMPLETE', style: TextStyle(fontWeight: FontWeight.w800)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
     setState(() => _submitting = true);
     try {
-      await widget.onSubmitDelivery(collectedAmt, _noteCtrl.text.trim());
-      if (mounted) Navigator.pop(context, true);
+      final bool? completed = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          fullscreenDialog: true,
+          builder: (_) => DeliveryCompletionProcessingScreen(
+            grandTotal: widget.grandTotal,
+            collectedAmount: collectedAmt,
+            isCod: widget.isCod,
+            task: () => widget.onSubmitDelivery(collectedAmt, _noteCtrl.text.trim()),
+          ),
+        ),
+      );
+      if (completed == true && mounted) {
+        Navigator.pop(context, true);
+      }
     } finally {
       if (mounted) setState(() => _submitting = false);
     }

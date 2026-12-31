@@ -56,6 +56,7 @@ class NotificationService {
   static Future<void> showNewOrderAlert({
     required String title,
     required String body,
+    bool silentUpdate = false,
   }) async {
     try {
       await initialize();
@@ -63,19 +64,27 @@ class NotificationService {
         _orderChannelId,
         _orderChannelName,
         channelDescription: _orderChannelDesc,
-        importance: Importance.max,
-        priority: Priority.max,
+        importance: silentUpdate ? Importance.high : Importance.max,
+        priority: silentUpdate ? Priority.high : Priority.max,
         category: AndroidNotificationCategory.call,
-        fullScreenIntent: true,
+        fullScreenIntent: !silentUpdate,
         ongoing: true,
         autoCancel: false,
-        playSound: true,
-        sound: const RawResourceAndroidNotificationSound('order_ringtone'),
-        enableVibration: true,
-        vibrationPattern: Int64List.fromList([0, 600, 300, 600, 300, 800]),
+        onlyAlertOnce: silentUpdate,
+        silent: silentUpdate,
+        playSound: !silentUpdate,
+        sound: silentUpdate
+            ? null
+            : const RawResourceAndroidNotificationSound('order_ringtone'),
+        enableVibration: !silentUpdate,
+        vibrationPattern: silentUpdate
+            ? null
+            : Int64List.fromList([0, 600, 300, 600, 300, 800]),
         audioAttributesUsage: AudioAttributesUsage.alarm,
         visibility: NotificationVisibility.public,
-        additionalFlags: Int32List.fromList(<int>[4]), // FLAG_INSISTENT: repeat ringtone until accepted/dismissed
+        additionalFlags: silentUpdate
+            ? null
+            : Int32List.fromList(<int>[4]), // FLAG_INSISTENT: repeat ringtone until accepted/dismissed
       );
       await _plugin.show(
         _orderNotificationId,
